@@ -320,7 +320,7 @@ export const leaderReviews = pgTable("leader_reviews", {
   facilitatorPdfPath: text("facilitator_pdf_path").notNull(),
   summaryJson: text("summary_json"),
   generatedAt: timestamp("generated_at", { withTimezone: true }).notNull().default(sql`now()`),
-});
+}, (t) => [index("leader_reviews_church_id_idx").on(t.churchId)]);
 export type LeaderReviewRow = typeof leaderReviews.$inferSelect;
 
 // ---------------------------------------------------------------------------
