@@ -20,9 +20,18 @@ export interface ChurchAccount {
   growthPlanInterestAt?: string | null;
 }
 
+/** Who is signed in: the account holder, or one invited team member. */
+export interface ChurchViewer {
+  role: "holder" | "member";
+  id?: string;
+  name: string;
+  email: string;
+}
+
 interface ChurchAuthState {
   token: string | null;
   church: ChurchAccount | null;
+  viewer: ChurchViewer | null;
   signup: (data: {
     name: string;
     primaryContactName: string;
@@ -30,8 +39,12 @@ interface ChurchAuthState {
     primaryContactPhone?: string;
     region?: string;
     password: string;
+    confirmDifferentChurch?: boolean;
   }) => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
+  /** Team invite: choose a password and sign straight in. */
+  acceptInvite: (inviteToken: string, password: string) => Promise<void>;
+  setViewer: (viewer: ChurchViewer | null) => void;
   logout: () => void;
   setChurch: (church: ChurchAccount) => void;
   /** True after a sign-in ended on its own (expired or signed out elsewhere); cleared on the next sign-in. */
@@ -47,6 +60,7 @@ export function ChurchAuthProvider({ children, publicDemo = false }: { children:
   const [token, setToken] = useState<string | null>(publicDemo ? DASHBOARD_DEMO_TOKEN : null);
   const [church, setChurch] = useState<ChurchAccount | null>(publicDemo ? DASHBOARD_DEMO_ACCOUNT : null);
   const [sessionEnded, setSessionEnded] = useState(false);
+  const [viewer, setViewer] = useState<ChurchViewer | null>(publicDemo ? { role: "holder", name: DASHBOARD_DEMO_ACCOUNT.primaryContactName, email: DASHBOARD_DEMO_ACCOUNT.primaryContactEmail } : null);
 
   useEffect(() => {
     if (publicDemo) return;
@@ -62,6 +76,7 @@ export function ChurchAuthProvider({ children, publicDemo = false }: { children:
     setSessionEnded(false);
     setToken(json.token);
     setChurch(json.church);
+    setViewer({ role: "holder", name: json.church.primaryContactName, email: json.church.primaryContactEmail });
   }, [publicDemo]);
 
   const login: ChurchAuthState["login"] = useCallback(async (email, password) => {
@@ -71,7 +86,17 @@ export function ChurchAuthProvider({ children, publicDemo = false }: { children:
     setSessionEnded(false);
     setToken(json.token);
     setChurch(json.church);
+    setViewer(json.viewer ?? null);
   }, [publicDemo]);
+
+  const acceptInvite: ChurchAuthState["acceptInvite"] = useCallback(async (inviteToken, password) => {
+    const res = await apiRequest("POST", "/api/churches/team/accept", { token: inviteToken, password });
+    const json = await res.json();
+    setSessionEnded(false);
+    setToken(json.token);
+    setChurch(json.church);
+    setViewer(json.viewer ?? null);
+  }, []);
 
   const logout = useCallback(() => {
     if (token && !publicDemo) {
@@ -80,10 +105,11 @@ export function ChurchAuthProvider({ children, publicDemo = false }: { children:
     setSessionEnded(false);
     setToken(null);
     setChurch(null);
+    setViewer(null);
   }, [token, publicDemo]);
 
   return (
-    <ChurchAuthContext.Provider value={{ token, church, signup, login, logout, setChurch, sessionEnded }}>
+    <ChurchAuthContext.Provider value={{ token, church, viewer, signup, login, acceptInvite, setViewer, logout, setChurch, sessionEnded }}>
       {children}
     </ChurchAuthContext.Provider>
   );

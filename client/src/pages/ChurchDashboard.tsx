@@ -38,7 +38,7 @@ const TABS = [
 
 export function ChurchDashboard() {
   const [, setLocation] = useLocation();
-  const { token, church, logout } = useChurchAuth();
+  const { token, church, viewer, logout } = useChurchAuth();
   const [waves, setWaves] = useState<WaveWithMeta[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -376,6 +376,13 @@ export function ChurchDashboard() {
                 </AlertDialogFooter>
               </AlertDialogContent>
             </AlertDialog>
+            {viewer && !church.isDemo && (
+              <span className="hidden md:inline text-xs text-muted-foreground text-right leading-tight" data-testid="text-signed-in-as">
+                Signed in as {viewer.name}
+                <br />
+                {viewer.role === "holder" ? "Account holder" : "Team member"}
+              </span>
+            )}
             <Button variant="ghost" size="sm" disabled={church.isDemo} onClick={() => setLocation("/settings")} data-testid="button-settings">
               Settings
             </Button>

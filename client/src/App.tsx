@@ -20,6 +20,7 @@ import { ChurchAuthProvider } from "@/lib/churchAuth";
 import { AdminAuthProvider } from "@/lib/adminAuth";
 import { Privacy } from "@/pages/Privacy";
 import { ResetPassword } from "@/pages/ResetPassword";
+import { JoinTeam } from "@/pages/JoinTeam";
 
 function LandingRoute() {
   const [, setLocation] = useLocation();
@@ -36,6 +37,7 @@ function AppRouter() {
       <Route path="/church">{() => <ChurchAuth />}</Route>
       <Route path="/church/login">{() => <ChurchAuth />}</Route>
       <Route path="/church/reset/:token">{(params) => <ResetPassword token={params.token} />}</Route>
+      <Route path="/church/join/:token">{(params) => <JoinTeam token={params.token} />}</Route>
       <Route path="/church/signup">{() => <ChurchAuth initialMode="signup" />}</Route>
       <Route path="/demo">{() => (
         <ChurchAuthProvider publicDemo>

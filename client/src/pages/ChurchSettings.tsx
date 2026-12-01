@@ -39,7 +39,7 @@ function ChangePasswordCard({ token, isDemo }: { token: string; isDemo: boolean 
     <Card className="mt-6" data-testid="card-change-password">
       <CardHeader>
         <CardTitle className="text-lg">Change password</CardTitle>
-        <CardDescription>Choose a new password for signing in. Other devices signed in to this account will be signed out.</CardDescription>
+        <CardDescription>Choose a new password for your own sign-in. Your other signed-in devices will be signed out; other team members aren't affected.</CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={handleSubmit} className="space-y-4" data-testid="form-change-password">
@@ -77,9 +77,141 @@ function ChangePasswordCard({ token, isDemo }: { token: string; isDemo: boolean 
   );
 }
 
+
+interface TeamMemberRow { id: string; name: string; email: string; status: "active" | "invited"; invitedAt: string; joinedAt: string | null; lastSignInAt: string | null }
+interface TeamInfo { holder: { name: string; email: string }; members: TeamMemberRow[]; maxMembers: number; viewer: { role: "holder" | "member"; id?: string } }
+
+const shortDate = (iso: string | null) => iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
+
+/** Who can sign in to this church account. Only the account holder can add or remove people. */
+function TeamCard({ token, isDemo, hasCoordinator, onCoordinatorChanged }: { token: string; isDemo: boolean; hasCoordinator: boolean; onCoordinatorChanged: () => void }) {
+  const [info, setInfo] = useState<TeamInfo | null>(null);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [makeCoordinator, setMakeCoordinator] = useState(!hasCoordinator);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+
+  const load = () => churchApiRequest(token, "GET", "/api/churches/team").then((r) => r.json()).then(setInfo).catch((e) => setError(friendlyError(e)));
+  useEffect(() => { void load(); }, [token]);
+  useEffect(() => { setMakeCoordinator(!hasCoordinator); }, [hasCoordinator]);
+
+  const isHolder = info?.viewer.role === "holder";
+  const full = !!info && info.members.length >= info.maxMembers;
+
+  async function add(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null); setNotice(null); setBusy(true);
+    try {
+      const res = await churchApiRequest(token, "POST", "/api/churches/team", { name, email, makeCoordinator });
+      const json = await res.json();
+      setNotice(json.emailStatus === "sent"
+        ? `Invite sent to ${email}. ${name.split(" ")[0] || "They"} will choose their own password from the email, then sign in with that address.`
+        : `${name} was added, but the invite email couldn't be sent just now. Select Resend invite in a few minutes.`);
+      setName(""); setEmail("");
+      if (makeCoordinator) onCoordinatorChanged();
+      await load();
+    } catch (err) { setError(friendlyError(err)); } finally { setBusy(false); }
+  }
+  async function resend(m: TeamMemberRow) {
+    setError(null); setNotice(null); setBusy(true);
+    try {
+      const json = await (await churchApiRequest(token, "POST", `/api/churches/team/${m.id}/resend`)).json();
+      setNotice(json.emailStatus === "sent" ? `A new invite is on its way to ${m.email}. The earlier link no longer works.` : "The invite email couldn't be sent just now. Please try again in a few minutes.");
+      await load();
+    } catch (err) { setError(friendlyError(err)); } finally { setBusy(false); }
+  }
+  async function remove(m: TeamMemberRow) {
+    setError(null); setNotice(null); setBusy(true);
+    try {
+      await churchApiRequest(token, "DELETE", `/api/churches/team/${m.id}`);
+      setNotice(`${m.name} can no longer sign in to this account.`);
+      setConfirmRemove(null);
+      await load();
+    } catch (err) { setError(friendlyError(err)); } finally { setBusy(false); }
+  }
+
+  return (
+    <Card className="mt-6" data-testid="card-team">
+      <CardHeader>
+        <CardTitle className="text-lg">Team</CardTitle>
+        <CardDescription>
+          Everyone here signs in to this church account with their own email and password. Nobody needs to share a password.
+          {isHolder ? " Add your Survey Coordinator or a colleague and they'll get an invite email." : ""}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        {!info ? <p className="text-sm text-muted-foreground">{error ?? "Loading…"}</p> : (
+          <>
+            <ul className="divide-y rounded-lg border" data-testid="list-team">
+              <li className="flex items-center justify-between gap-3 p-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium truncate">{info.holder.name}</p>
+                  <p className="text-xs text-muted-foreground truncate">{info.holder.email}</p>
+                </div>
+                <span className="text-xs rounded-full bg-primary/10 text-primary px-2 py-0.5 shrink-0">Account holder</span>
+              </li>
+              {info.members.map((m) => (
+                <li key={m.id} className="flex flex-wrap items-center justify-between gap-3 p-3" data-testid={`row-team-${m.email}`}>
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium truncate">{m.name}{info.viewer.id === m.id ? " (you)" : ""}</p>
+                    <p className="text-xs text-muted-foreground truncate">{m.email}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {m.status === "active" ? `Joined ${shortDate(m.joinedAt)}` : `Invited ${shortDate(m.invitedAt)} · hasn't chosen a password yet`}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className={`text-xs rounded-full px-2 py-0.5 ${m.status === "active" ? "bg-muted" : "bg-amber-100 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"}`}>{m.status === "active" ? "Team member" : "Invite sent"}</span>
+                    {isHolder && m.status === "invited" && <Button type="button" variant="outline" size="sm" disabled={busy || isDemo} onClick={() => resend(m)} data-testid={`button-resend-${m.email}`}>Resend invite</Button>}
+                    {isHolder && (confirmRemove === m.id
+                      ? <><Button type="button" variant="destructive" size="sm" disabled={busy} onClick={() => remove(m)} data-testid={`button-confirm-remove-${m.email}`}>Remove</Button><Button type="button" variant="ghost" size="sm" onClick={() => setConfirmRemove(null)}>Cancel</Button></>
+                      : <Button type="button" variant="ghost" size="sm" disabled={busy || isDemo} onClick={() => setConfirmRemove(m.id)} data-testid={`button-remove-${m.email}`}>Remove</Button>)}
+                  </div>
+                </li>
+              ))}
+            </ul>
+
+            {isHolder ? (full ? (
+              <p className="text-sm text-muted-foreground">Your team is full ({info.maxMembers} people plus you). Remove someone to add another person.</p>
+            ) : (
+              <form onSubmit={add} className="space-y-3 rounded-lg border p-4" data-testid="form-add-team">
+                <p className="text-sm font-semibold">Add someone</p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="team-name">Name</Label>
+                    <Input id="team-name" value={name} onChange={(e) => setName(e.target.value)} required disabled={isDemo} data-testid="input-team-name" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="team-email">Email</Label>
+                    <Input id="team-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required disabled={isDemo} data-testid="input-team-email" />
+                  </div>
+                </div>
+                <label className="flex items-start gap-3 text-sm cursor-pointer">
+                  <input type="checkbox" className="mt-1 h-4 w-4 accent-[hsl(var(--primary))]" checked={makeCoordinator} onChange={(e) => setMakeCoordinator(e.target.checked)} disabled={isDemo} data-testid="checkbox-team-coordinator" />
+                  <span>Also make them the Survey Coordinator (they'll receive the preparation and progress emails)</span>
+                </label>
+                <p className="text-xs text-muted-foreground">They'll get an email from Jesus Journey with a link to choose their own password. The link lasts 7 days, and you can resend it.</p>
+                <Button type="submit" disabled={busy || isDemo} data-testid="button-add-team">{busy ? "Sending..." : "Send invite"}</Button>
+              </form>
+            )) : (
+              <p className="text-sm text-muted-foreground" data-testid="text-team-member-note">Only {info.holder.name}, the account holder, can add or remove people. Ask them if someone else needs access.</p>
+            )}
+            {error && <Alert variant="destructive" data-testid="alert-team-error"><AlertDescription>{error}</AlertDescription></Alert>}
+            {notice && !error && <Alert data-testid="alert-team-notice"><AlertDescription>{notice}</AlertDescription></Alert>}
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 export function ChurchSettings() {
   const [, setLocation] = useLocation();
-  const { token, church, setChurch } = useChurchAuth();
+  const { token, church, setChurch, viewer } = useChurchAuth();
+  const isMember = viewer?.role === "member";
+  const refreshChurch = () => { if (token) churchApiRequest(token, "GET", "/api/churches/me").then((r) => r.json()).then((j) => setChurch(j.church)).catch(() => {}); };
 
   const [name, setName] = useState("");
   const [contactName, setContactName] = useState("");
@@ -186,12 +318,13 @@ export function ChurchSettings() {
                 <Input id="settings-church-name" value={name} onChange={(e) => setName(e.target.value)} required data-testid="input-settings-church-name" />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="settings-contact-name">Primary contact name</Label>
-                <Input id="settings-contact-name" value={contactName} onChange={(e) => setContactName(e.target.value)} required data-testid="input-settings-contact-name" />
+                <Label htmlFor="settings-contact-name">Account holder name</Label>
+                <Input id="settings-contact-name" value={contactName} onChange={(e) => setContactName(e.target.value)} required disabled={isMember} data-testid="input-settings-contact-name" />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="settings-email">Email</Label>
-                <Input id="settings-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required data-testid="input-settings-email" />
+                <Label htmlFor="settings-email">Account holder email (their sign-in)</Label>
+                <Input id="settings-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required disabled={isMember} data-testid="input-settings-email" />
+                {isMember && <p className="text-xs text-muted-foreground">Only the account holder can change these. Your own sign-in is the email your invite was sent to.</p>}
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="settings-phone">Phone (optional)</Label>
@@ -246,6 +379,8 @@ export function ChurchSettings() {
             </form>
           </CardContent>
         </Card>
+
+        <TeamCard token={token} isDemo={!!church.isDemo} hasCoordinator={!!church.surveyCoordinatorEmail} onCoordinatorChanged={refreshChurch} />
 
         <ChangePasswordCard token={token} isDemo={!!church.isDemo} />
       </main>

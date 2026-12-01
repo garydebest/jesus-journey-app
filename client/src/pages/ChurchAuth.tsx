@@ -23,6 +23,8 @@ export function ChurchAuth({ initialMode = "login" }: { initialMode?: "login" | 
   const [phone, setPhone] = useState("");
   const [region, setRegion] = useState("");
   const [password, setPassword] = useState("");
+  // Set when sign-up finds a church with the same name already on Jesus Journey.
+  const [nameExists, setNameExists] = useState(false);
 
   // Navigate only once the auth context has actually committed the new
   // token, instead of navigating immediately after the async call resolves.
@@ -53,7 +55,12 @@ export function ChurchAuth({ initialMode = "login" }: { initialMode?: "login" | 
         if (password.length < 8) {
           throw new Error("Password must be at least 8 characters.");
         }
-        await signup({ name, primaryContactName: contactName, primaryContactEmail: email, primaryContactPhone: phone, region, password });
+        try {
+          await signup({ name, primaryContactName: contactName, primaryContactEmail: email, primaryContactPhone: phone, region, password, confirmDifferentChurch: nameExists });
+        } catch (err: any) {
+          if (String(err?.message ?? "").includes("CHURCH_NAME_EXISTS")) { setNameExists(true); return; }
+          throw err;
+        }
       } else {
         await login(email, password);
       }
@@ -79,19 +86,44 @@ export function ChurchAuth({ initialMode = "login" }: { initialMode?: "login" | 
             <CardTitle className="text-lg">{mode === "signup" ? "Create your church account" : mode === "forgot" ? "Reset your password" : "Church sign in"}</CardTitle>
             <CardDescription>
               {mode === "signup"
-                ? "Create a free account to explore a survey plan. A separate purchase is required to activate each survey."
+                ? "For a church that is new to Jesus Journey. The free account lets you explore a survey plan; a separate purchase activates each survey."
                 : mode === "forgot"
-                ? "Enter the email you sign in with. We'll email you a link to choose a new password."
-                : "Use your existing email and password to review reports, plan dates, or manage a purchased survey. Your login stays the same for every survey."}
+                ? "Enter the email you sign in with. Team members: use the email your invite was sent to."
+                : "Everyone signs in with their own email and password: the account holder and any team members they've added."}
             </CardDescription>
           </CardHeader>
           <CardContent>
+            {mode === "login" && (
+              <div className="mb-5 rounded-lg border bg-muted/40 p-3 text-sm space-y-2" data-testid="signin-help">
+                <p className="font-medium">Joining your church's account?</p>
+                <ul className="space-y-1.5 text-muted-foreground list-disc pl-4">
+                  <li><span className="text-foreground">Invited by email?</span> Open the invite from Jesus Journey and choose your password there first. Then sign in here with that email.</li>
+                  <li><span className="text-foreground">Your church already has an account?</span> Please don't create a new one. Ask your account holder (usually the person who purchased the survey) to add you under <span className="text-foreground">Settings → Team</span>.</li>
+                </ul>
+              </div>
+            )}
+            {mode === "signup" && !nameExists && (
+              <Alert className="mb-5" data-testid="signup-existing-church-note">
+                <AlertDescription>
+                  <span className="font-medium">Is your church already on Jesus Journey?</span> Don't create a second account. Ask your account holder to add you under Settings → Team, and you'll get an invite email with your own sign-in.
+                </AlertDescription>
+              </Alert>
+            )}
+            {mode === "signup" && nameExists && (
+              <Alert className="mb-5 border-amber-500/60 bg-amber-50 dark:bg-amber-950/30" data-testid="alert-church-name-exists">
+                <AlertDescription className="space-y-2">
+                  <p className="font-medium">A church named “{name}” already has a Jesus Journey account.</p>
+                  <p>If you're part of that church, please don't create a new account. Ask your account holder to add you under Settings → Team. If you're not sure who that is, write to support@jesusjourney.life and we'll connect you.</p>
+                  <p>If this really is a different church, select Create account again to continue.</p>
+                </AlertDescription>
+              </Alert>
+            )}
             <form onSubmit={handleSubmit} className="space-y-4" data-testid="form-church-auth">
               {mode === "signup" && (
                 <>
                   <div className="space-y-1.5">
                     <Label htmlFor="church-name">Church or group name</Label>
-                    <Input id="church-name" value={name} onChange={(e) => setName(e.target.value)} required data-testid="input-church-name" />
+                    <Input id="church-name" value={name} onChange={(e) => { setName(e.target.value); setNameExists(false); }} required data-testid="input-church-name" />
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="contact-name">Primary contact name</Label>
@@ -140,7 +172,7 @@ export function ChurchAuth({ initialMode = "login" }: { initialMode?: "login" | 
               )}
 
               <Button type="submit" className="w-full" disabled={loading} data-testid="button-submit-auth">
-                {loading ? "Please wait..." : mode === "signup" ? "Create account" : mode === "forgot" ? "Email me a reset link" : "Sign in"}
+                {loading ? "Please wait..." : mode === "signup" ? (nameExists ? "Create account for a different church" : "Create account") : mode === "forgot" ? "Email me a reset link" : "Sign in"}
               </Button>
             </form>
 
@@ -158,9 +190,9 @@ export function ChurchAuth({ initialMode = "login" }: { initialMode?: "login" | 
                 </>
               ) : (
                 <>
-                  Need an account?{" "}
+                  New church to Jesus Journey?{" "}
                   <button className="text-primary underline underline-offset-2" onClick={() => { setMode("signup"); setError(null); }} data-testid="link-switch-signup">
-                    Create one
+                    Create a church account
                   </button>
                 </>
               )}

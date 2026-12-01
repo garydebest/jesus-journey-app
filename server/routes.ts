@@ -26,6 +26,7 @@ import {
   getAdminPassword,
   getAdminUsername,
   destroySessionsForChurch,
+  destroySessionsForPerson,
   createAdminSession,
   destroyAdminSession,
   requireAdminOwner,
@@ -33,6 +34,7 @@ import {
   type AuthedRequest,
 } from "./auth";
 import * as adminAccounts from "./adminAccounts";
+import * as team from "./churchTeam";
 import { recordChurchSignIn, runUnusedAccountSweep, scheduledDeletionDate, sendSignupEmails } from "./unusedAccounts";
 import { z } from "zod";
 import { requestPasswordReset, completePasswordReset, changePassword, createAccountSetupLink, PasswordResetError } from "./passwordReset";
@@ -100,6 +102,19 @@ async function coreLeadersStatus(wave: { id: string; status: string; coreLeaders
   };
 }
 
+/** Who is signed in: the account holder or one team member. */
+function holderViewer(church: { primaryContactName: string; primaryContactEmail: string }) {
+  return { role: "holder" as const, name: church.primaryContactName, email: church.primaryContactEmail };
+}
+function memberViewer(member: { id: string; name: string; email: string }) {
+  return { role: "member" as const, id: member.id, name: member.name, email: member.email };
+}
+async function viewerFor(req: AuthedRequest, church: { primaryContactName: string; primaryContactEmail: string }) {
+  if (!req.memberId) return holderViewer(church);
+  const member = await team.getMemberById(req.memberId);
+  return member ? memberViewer(member) : holderViewer(church);
+}
+
 export async function registerRoutes(httpServer: Server, app: Express) {
   app.use("/api", restrictPublicDashboardDemo);
   // The shared demo account is read-only on the server. Its interactive
@@ -129,7 +144,16 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     }
     const existing = await storage.getChurchByEmail(parsed.data.primaryContactEmail);
     if (existing) {
-      return res.status(409).json({ message: "An account with this email already exists" });
+      return res.status(409).json({ message: "An account with this email already exists. Please sign in instead, or use Forgot password." });
+    }
+    if (await team.getMemberByEmail(parsed.data.primaryContactEmail)) {
+      return res.status(409).json({ message: "This email is already on a church team. Please sign in instead. If you haven't chosen a password yet, use the link in your invite email, or Forgot password to get a new one.", code: "TEAM_MEMBER_EMAIL" });
+    }
+    // A church with the same name already has an account: most likely a
+    // colleague who should be invited, not a second account. The person can
+    // still continue if it really is a different church.
+    if ((req.body as { confirmDifferentChurch?: boolean }).confirmDifferentChurch !== true && await team.similarChurchExists(parsed.data.name)) {
+      return res.status(409).json({ message: "A church with this name already has a Jesus Journey account.", code: "CHURCH_NAME_EXISTS" });
     }
     const passwordHash = await bcrypt.hash(password, 10);
     const church = await storage.createChurch(parsed.data, passwordHash);
@@ -149,22 +173,34 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     const fail = () => {
       limits.loginPerAccount.hit(acct);
       limits.loginPerAddress.hit(ip);
-      return res.status(401).json({ message: "Invalid email or password" });
+      return res.status(401).json({ message: "That email and password don't match. If you were invited to a church team and haven't chosen a password yet, use the link in your invite email first." });
     };
     const church = await storage.getChurchByEmail(email);
-    if (!church) return fail();
-    const ok = await bcrypt.compare(password, church.passwordHash);
-    if (!ok) return fail();
+    if (church) {
+      const ok = await bcrypt.compare(password, church.passwordHash);
+      if (!ok) return fail();
+      limits.loginPerAccount.clear(acct);
+      const token = createSession(church.id);
+      await recordChurchSignIn(church.id);
+      return res.json({ token, church: sanitizeChurch(church), viewer: holderViewer(church) });
+    }
+    // Team members sign in to their church's account with their own password.
+    const member = await team.getMemberByEmail(email);
+    if (!member?.passwordHash) return fail();
+    if (!(await bcrypt.compare(password, member.passwordHash))) return fail();
+    const memberChurch = await storage.getChurchById(member.churchId);
+    if (!memberChurch) return fail();
     limits.loginPerAccount.clear(acct);
-    const token = createSession(church.id);
-    await recordChurchSignIn(church.id);
-    res.json({ token, church: sanitizeChurch(church) });
+    const token = createSession(memberChurch.id, member.id);
+    await recordChurchSignIn(memberChurch.id);
+    await team.recordMemberSignIn(member.id);
+    res.json({ token, church: sanitizeChurch(memberChurch), viewer: memberViewer(member) });
   });
 
   // Forgot password: always the same response, whether or not the email has an account.
   app.post("/api/churches/forgot-password", async (req, res) => {
     const { email } = req.body as { email?: string };
-    const generic = { ok: true, message: "If an account uses that email, we've sent a link to reset the password. It expires in one hour." };
+    const generic = { ok: true, message: "If that email belongs to an account holder or team member, we've sent a link to choose a new password. Check your inbox (and spam folder) in the next few minutes." };
     if (!email || typeof email !== "string" || !email.includes("@")) {
       return res.status(400).json({ message: "Please enter the email address you sign in with." });
     }
@@ -175,7 +211,9 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     if (limits.resetRequestPerEmail.blockedFor(acct) > 0) return res.json(generic); // same reply; no extra email
     limits.resetRequestPerEmail.hit(acct);
     try {
-      await requestPasswordReset(email);
+      const member = await team.getMemberByEmail(email);
+      if (member) await team.requestMemberPasswordReset(member);
+      else await requestPasswordReset(email);
     } catch (err: any) {
       console.error("[password-reset] request failed:", err?.message ?? err);
     }
@@ -188,8 +226,14 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     if (rejectIfLimited(res, [[limits.resetCompletePerAddress, ip]])) return;
     limits.resetCompletePerAddress.hit(ip);
     try {
+      // Team-member links first; an unknown token falls through to the account holder's.
+      const member = await team.completeMemberToken(String(token ?? ""), String(password ?? ""));
+      if (member) {
+        await destroySessionsForPerson(member.churchId, member.id).catch((err) => console.error("[auth] sign-out of other sessions failed:", err?.message ?? err));
+        return res.json({ ok: true });
+      }
       const churchId = await completePasswordReset(String(token ?? ""), String(password ?? ""));
-      await destroySessionsForChurch(churchId).catch((err) => console.error("[auth] sign-out of other sessions failed:", err?.message ?? err));
+      await destroySessionsForPerson(churchId, null).catch((err) => console.error("[auth] sign-out of other sessions failed:", err?.message ?? err));
       res.json({ ok: true });
     } catch (err: any) {
       if (err instanceof PasswordResetError) return res.status(400).json({ message: err.message });
@@ -201,9 +245,10 @@ export async function registerRoutes(httpServer: Server, app: Express) {
   app.post("/api/churches/me/password", requireChurchAuth, async (req: AuthedRequest, res) => {
     const { currentPassword, newPassword } = req.body as { currentPassword?: string; newPassword?: string };
     try {
-      await changePassword(req.churchId!, String(currentPassword ?? ""), String(newPassword ?? ""));
+      if (req.memberId) await team.changeMemberPassword(req.memberId, String(currentPassword ?? ""), String(newPassword ?? ""));
+      else await changePassword(req.churchId!, String(currentPassword ?? ""), String(newPassword ?? ""));
       const header = req.headers.authorization;
-      await destroySessionsForChurch(req.churchId!, header?.startsWith("Bearer ") ? header.slice(7) : undefined).catch((err) => console.error("[auth] sign-out of other sessions failed:", err?.message ?? err));
+      await destroySessionsForPerson(req.churchId!, req.memberId ?? null, header?.startsWith("Bearer ") ? header.slice(7) : undefined).catch((err) => console.error("[auth] sign-out of other sessions failed:", err?.message ?? err));
       res.json({ ok: true });
     } catch (err: any) {
       if (err instanceof PasswordResetError) return res.status(400).json({ message: err.message });
@@ -223,7 +268,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     const church = await storage.getChurchById(req.churchId!);
     if (!church) return res.status(404).json({ message: "Church not found" });
     await recordChurchSignIn(church.id);
-    res.json({ church: sanitizeChurch(church) });
+    res.json({ church: sanitizeChurch(church), viewer: await viewerFor(req, church) });
   });
 
   app.patch("/api/churches/me", requireChurchAuth, async (req: AuthedRequest, res) => {
@@ -231,15 +276,112 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     if (!parsed.success) {
       return res.status(400).json({ message: "Invalid contact info", errors: parsed.error.flatten() });
     }
+    if (req.memberId) {
+      // The account holder's name and sign-in email are theirs to change.
+      const current = await storage.getChurchById(req.churchId!);
+      const changesHolder = (parsed.data.primaryContactEmail !== undefined && parsed.data.primaryContactEmail.toLowerCase() !== current?.primaryContactEmail.toLowerCase())
+        || (parsed.data.primaryContactName !== undefined && parsed.data.primaryContactName !== current?.primaryContactName);
+      if (changesHolder) return res.status(403).json({ message: "Only the account holder can change the account holder's name or sign-in email." });
+    }
     if (parsed.data.primaryContactEmail) {
       const existing = await storage.getChurchByEmail(parsed.data.primaryContactEmail);
       if (existing && existing.id !== req.churchId) {
         return res.status(409).json({ message: "An account with this email already exists" });
       }
+      if (await team.getMemberByEmail(parsed.data.primaryContactEmail)) {
+        return res.status(409).json({ message: "That email belongs to a team member. Remove them from the team first, or use a different email." });
+      }
     }
     const church = await storage.updateChurchContact(req.churchId!, parsed.data);
     if (!church) return res.status(404).json({ message: "Church not found" });
     res.json({ church: sanitizeChurch(church) });
+  });
+
+  // -------------------------------------------------------------------
+  // Church team: the account holder invites people who each sign in with
+  // their own email and password.
+  // -------------------------------------------------------------------
+  app.get("/api/churches/team", requireChurchAuth, async (req: AuthedRequest, res) => {
+    const church = await storage.getChurchById(req.churchId!);
+    if (!church) return res.status(404).json({ message: "Church not found" });
+    if (isDemoChurch(church.id)) return res.json({ holder: { name: church.primaryContactName, email: church.primaryContactEmail }, members: [], maxMembers: team.MAX_TEAM_MEMBERS, viewer: holderViewer(church) });
+    const members = await team.listMembers(church.id);
+    res.json({
+      holder: { name: church.primaryContactName, email: church.primaryContactEmail, lastSignInAt: church.lastSignInAt },
+      members: members.map(team.publicMember),
+      maxMembers: team.MAX_TEAM_MEMBERS,
+      viewer: await viewerFor(req, church),
+    });
+  });
+
+  const requireAccountHolder = (req: AuthedRequest, res: any, next: any) => {
+    if (req.memberId) return res.status(403).json({ message: "Only the account holder can add or remove team members." });
+    next();
+  };
+
+  app.post("/api/churches/team", requireChurchAuth, requireAccountHolder, async (req: AuthedRequest, res) => {
+    const church = await storage.getChurchById(req.churchId!);
+    if (!church) return res.status(404).json({ message: "Church not found" });
+    const { name, email, makeCoordinator } = req.body as { name?: string; email?: string; makeCoordinator?: boolean };
+    try {
+      const member = await team.addMember(church, { name: String(name ?? ""), email: String(email ?? "") }, church.primaryContactName);
+      if (makeCoordinator) await storage.updateChurchContact(church.id, { surveyCoordinatorName: member.name, surveyCoordinatorEmail: member.email });
+      const sent = await team.sendInvite(member, church, church.primaryContactName);
+      res.status(201).json({ member: team.publicMember(member), emailStatus: sent.status });
+    } catch (err: any) {
+      if (err instanceof team.TeamError) return res.status(err.status).json({ message: err.message });
+      console.error("[team] add failed:", err?.message ?? err);
+      res.status(500).json({ message: "We couldn't add that person. Please try again." });
+    }
+  });
+
+  app.post("/api/churches/team/:memberId/resend", requireChurchAuth, requireAccountHolder, async (req: AuthedRequest, res) => {
+    const church = await storage.getChurchById(req.churchId!);
+    const member = await team.getMemberById(String(req.params.memberId));
+    if (!church || !member || member.churchId !== church.id) return res.status(404).json({ message: "That team member was not found." });
+    if (member.passwordHash) return res.status(400).json({ message: `${member.name} has already joined. If they forgot their password, they can use Forgot password on the sign-in page.` });
+    const sent = await team.sendInvite(member, church, church.primaryContactName);
+    res.json({ ok: true, emailStatus: sent.status });
+  });
+
+  app.delete("/api/churches/team/:memberId", requireChurchAuth, requireAccountHolder, async (req: AuthedRequest, res) => {
+    const memberId = String(req.params.memberId);
+    try {
+      await team.removeMember(req.churchId!, memberId);
+      await destroySessionsForPerson(req.churchId!, memberId).catch((err) => console.error("[team] sign-out of removed member failed:", err?.message ?? err));
+      res.json({ ok: true });
+    } catch (err: any) {
+      if (err instanceof team.TeamError) return res.status(err.status).json({ message: err.message });
+      res.status(500).json({ message: "We couldn't remove that person. Please try again." });
+    }
+  });
+
+  // Invite links: look up (without using) and accept (sets the password and signs in).
+  app.get("/api/churches/team/invite/:token", async (req, res) => {
+    const found = await team.checkInvite(String(req.params.token));
+    if (!found) return res.status(404).json({ message: "This invite link has expired or has already been used." });
+    res.json({ churchName: found.church.name, name: found.member.name, email: found.member.email, holderName: found.church.primaryContactName });
+  });
+
+  app.post("/api/churches/team/accept", async (req, res) => {
+    const ip = clientAddress(req);
+    if (rejectIfLimited(res, [[limits.resetCompletePerAddress, ip]])) return;
+    limits.resetCompletePerAddress.hit(ip);
+    const { token, password } = req.body as { token?: string; password?: string };
+    try {
+      const member = await team.completeMemberToken(String(token ?? ""), String(password ?? ""), "invite");
+      if (!member) return res.status(400).json({ message: "This invite link has expired or has already been used. If you've already chosen a password, sign in. Otherwise ask your account holder to resend the invite." });
+      const church = await storage.getChurchById(member.churchId);
+      if (!church) return res.status(404).json({ message: "Church not found" });
+      const sessionToken = createSession(church.id, member.id);
+      await recordChurchSignIn(church.id);
+      await team.recordMemberSignIn(member.id);
+      res.json({ token: sessionToken, church: sanitizeChurch(church), viewer: memberViewer(member) });
+    } catch (err: any) {
+      if (err instanceof PasswordResetError) return res.status(400).json({ message: err.message });
+      console.error("[team] accept failed:", err?.message ?? err);
+      res.status(500).json({ message: "We couldn't finish setting up your sign-in. Please try again." });
+    }
   });
 
   app.get("/api/churches/plan", requireChurchAuth, async (req: AuthedRequest, res) => {
@@ -1124,6 +1266,51 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     const updated = await storage.setChurchFacilitator(church.id, adminId);
     await adminAccounts.logAdminActivity((req as AdminRequest).admin ?? null, "Assigned facilitator", `${church.name}: ${facilitator?.name ?? "unassigned"}`).catch(() => {});
     res.json({ church: sanitizeChurch(updated ?? church) });
+  });
+
+  // Church team, for support: see who can sign in, add someone on the church's behalf, resend an invite.
+  app.get("/api/admin/churches/:id/team", requireAdminAuth, async (req, res) => {
+    const church = await storage.getChurchById(String(req.params.id));
+    if (!church) return res.status(404).json({ message: "Church not found" });
+    const members = await team.listMembers(church.id);
+    res.json({ holder: { name: church.primaryContactName, email: church.primaryContactEmail, lastSignInAt: church.lastSignInAt }, members: members.map(team.publicMember), maxMembers: team.MAX_TEAM_MEMBERS });
+  });
+  app.post("/api/admin/churches/:id/team", requireAdminAuth, async (req, res) => {
+    const church = await storage.getChurchById(String(req.params.id));
+    if (!church) return res.status(404).json({ message: "Church not found" });
+    const { name, email } = req.body as { name?: string; email?: string };
+    try {
+      const member = await team.addMember(church, { name: String(name ?? ""), email: String(email ?? "") }, `admin:${(req as AdminRequest).admin?.name ?? "admin"}`);
+      const sent = await team.sendInvite(member, church, church.primaryContactName);
+      await adminAccounts.logAdminActivity((req as AdminRequest).admin ?? null, "Added church team member", `${church.name}: ${member.name} <${member.email}>`).catch(() => {});
+      res.status(201).json({ member: team.publicMember(member), emailStatus: sent.status });
+    } catch (err: any) {
+      if (err instanceof team.TeamError) return res.status(err.status).json({ message: err.message });
+      console.error("[team] admin add failed:", err?.message ?? err);
+      res.status(500).json({ message: "Couldn't add that person." });
+    }
+  });
+  app.post("/api/admin/churches/:id/team/:memberId/resend", requireAdminAuth, async (req, res) => {
+    const church = await storage.getChurchById(String(req.params.id));
+    const member = await team.getMemberById(String(req.params.memberId));
+    if (!church || !member || member.churchId !== church.id) return res.status(404).json({ message: "Team member not found" });
+    if (member.passwordHash) return res.status(400).json({ message: `${member.name} has already joined. They can use Forgot password if needed.` });
+    const sent = await team.sendInvite(member, church, church.primaryContactName);
+    await adminAccounts.logAdminActivity((req as AdminRequest).admin ?? null, "Resent church team invite", `${church.name}: ${member.name}`).catch(() => {});
+    res.json({ ok: true, emailStatus: sent.status });
+  });
+  app.delete("/api/admin/churches/:id/team/:memberId", requireAdminAuth, async (req, res) => {
+    const churchId = String(req.params.id), memberId = String(req.params.memberId);
+    const member = await team.getMemberById(memberId);
+    try {
+      await team.removeMember(churchId, memberId);
+      await destroySessionsForPerson(churchId, memberId).catch(() => {});
+      await adminAccounts.logAdminActivity((req as AdminRequest).admin ?? null, "Removed church team member", `${member?.name ?? memberId}`).catch(() => {});
+      res.json({ ok: true });
+    } catch (err: any) {
+      if (err instanceof team.TeamError) return res.status(err.status).json({ message: err.message });
+      res.status(500).json({ message: "Couldn't remove that person." });
+    }
   });
 
   // Grouped by church — contact info + every survey wave that church has run.
