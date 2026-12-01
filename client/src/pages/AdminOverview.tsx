@@ -9,6 +9,7 @@ import { JJLogo } from "@/lib/logo";
 import { WaveReportView } from "@/components/WaveReportView";
 import { DebriefingReportView } from "@/components/DebriefingReportView";
 import { useAdminAuth, adminApiRequest, adminApiRequestBlob } from "@/lib/adminAuth";
+import { ChurchTeamCard } from "@/components/admin/ChurchTeamCard";
 import type { WaveAggregateSummary } from "@shared/aggregate";
 import type { DebriefingReport } from "@shared/debriefing/types";
 import { ManualSurveyDialog } from "@/components/admin/ManualSurveyDialog";
@@ -780,6 +781,7 @@ export function AdminOverview() {
                 <span className="text-right">{detailChurch?.surveyCoordinatorEmail ? `${detailChurch.surveyCoordinatorName ?? ""} ${detailChurch.surveyCoordinatorEmail}` : "Not named"}</span>
               </div>
               {detailChurch?.growthPlanInterestAt && <p className="text-xs">Growth Plan interest registered {new Date(detailChurch.growthPlanInterestAt).toLocaleDateString()}.</p>}
+              {token && detailChurch && <ChurchTeamCard key={`team-${detailChurch.id}`} token={token} churchId={detailChurch.id} isDemo={!!detailChurch.isDemo} />}
               {token && detailChurch && myRole === "owner" && (
                 <ResponseLimitCard key={`limit-${detailWaveEntry.wave.id}`} token={token} isDemo={!!detailChurch.isDemo}
                   wave={detailWaveEntry.wave as ResponseLimitWave} responseCount={detailWaveEntry.responseCount}

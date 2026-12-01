@@ -17,6 +17,8 @@ import { DEMO_CHURCH_ID } from "@shared/surveyAccess";
 
 interface SessionRecord {
   churchId: string;
+  /** Set when a team member (not the account holder) signed in. */
+  memberId?: string | null;
   createdAt: number;
 }
 
@@ -38,6 +40,8 @@ export function ensureSessionTable(): Promise<void> {
         created_at TIMESTAMPTZ NOT NULL
       )`);
       await pool.query(`CREATE INDEX IF NOT EXISTS auth_sessions_church_idx ON auth_sessions (church_id)`);
+      // Church team sign-ins (November 2026): which team member, if any, owns the session.
+      await pool.query(`ALTER TABLE auth_sessions ADD COLUMN IF NOT EXISTS member_id TEXT`);
       await pool.query(`CREATE INDEX IF NOT EXISTS auth_sessions_admin_idx ON auth_sessions (admin_user_id)`);
       // Deny-by-default like every other public table: the app connects as the
       // table owner, so RLS does not affect it, but Supabase's public API cannot
@@ -61,12 +65,12 @@ export async function purgeExpiredSessions(): Promise<void> {
 }
 
 let lastPurge = Date.now();
-function persistSession(token: string, row: { kind: "church" | "admin"; churchId?: string | null; adminUserId?: string | null; version?: number; createdAt: number }) {
+function persistSession(token: string, row: { kind: "church" | "admin"; churchId?: string | null; memberId?: string | null; adminUserId?: string | null; version?: number; createdAt: number }) {
   // Fire-and-forget: the in-memory copy serves this process immediately.
   ensureSessionTable()
     .then(() => pool.query(
-      `INSERT INTO auth_sessions (token_hash, kind, church_id, admin_user_id, version, created_at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (token_hash) DO NOTHING`,
-      [hashToken(token), row.kind, row.churchId ?? null, row.adminUserId ?? null, row.version ?? 0, new Date(row.createdAt)],
+      `INSERT INTO auth_sessions (token_hash, kind, church_id, member_id, admin_user_id, version, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (token_hash) DO NOTHING`,
+      [hashToken(token), row.kind, row.churchId ?? null, row.memberId ?? null, row.adminUserId ?? null, row.version ?? 0, new Date(row.createdAt)],
     ))
     .then(() => {
       if (Date.now() - lastPurge > 60 * 60 * 1000) { lastPurge = Date.now(); return purgeExpiredSessions(); }
@@ -84,17 +88,18 @@ async function loadSession(token: string, kind: "church" | "admin") {
   if (!(kind === "church" ? CHURCH_TOKEN_RE : ADMIN_TOKEN_RE).test(token)) return undefined;
   await ensureSessionTable();
   const { rows } = await pool.query(
-    `SELECT church_id, admin_user_id, version, created_at FROM auth_sessions WHERE token_hash = $1 AND kind = $2`,
+    `SELECT church_id, member_id, admin_user_id, version, created_at FROM auth_sessions WHERE token_hash = $1 AND kind = $2`,
     [hashToken(token), kind],
   );
-  return rows[0] as { church_id: string | null; admin_user_id: string | null; version: number; created_at: Date } | undefined;
+  return rows[0] as { church_id: string | null; member_id: string | null; admin_user_id: string | null; version: number; created_at: Date } | undefined;
 }
 
-export function createSession(churchId: string): string {
+/** Signs in to a church. Pass memberId when a team member (not the account holder) signs in. */
+export function createSession(churchId: string, memberId?: string | null): string {
   const token = randomUUID() + randomUUID();
   const createdAt = Date.now();
-  sessions.set(token, { churchId, createdAt });
-  persistSession(token, { kind: "church", churchId, createdAt });
+  sessions.set(token, { churchId, memberId: memberId ?? null, createdAt });
+  persistSession(token, { kind: "church", churchId, memberId: memberId ?? null, createdAt });
   return token;
 }
 
@@ -104,7 +109,19 @@ export async function destroySession(token: string): Promise<void> {
   await pool.query(`DELETE FROM auth_sessions WHERE token_hash = $1`, [hashToken(token)]);
 }
 
-/** Signs out every session for a church, optionally keeping one (the current) token. */
+/** Signs out one person: the account holder (memberId null) or one team member, optionally keeping the current token. */
+export async function destroySessionsForPerson(churchId: string, memberId: string | null, exceptToken?: string): Promise<void> {
+  for (const [token, record] of Array.from(sessions.entries())) {
+    if (record.churchId === churchId && (record.memberId ?? null) === memberId && token !== exceptToken) sessions.delete(token);
+  }
+  await ensureSessionTable();
+  await pool.query(
+    `DELETE FROM auth_sessions WHERE kind = 'church' AND church_id = $1 AND member_id IS NOT DISTINCT FROM $2 AND token_hash <> $3`,
+    [churchId, memberId, exceptToken ? hashToken(exceptToken) : ""],
+  );
+}
+
+/** Signs out every session for a church (account holder and team), optionally keeping one (the current) token. */
 export async function destroySessionsForChurch(churchId: string, exceptToken?: string): Promise<void> {
   for (const [token, record] of Array.from(sessions.entries())) {
     if (record.churchId === churchId && token !== exceptToken) sessions.delete(token);
@@ -116,25 +133,31 @@ export async function destroySessionsForChurch(churchId: string, exceptToken?: s
   );
 }
 
-export async function getChurchIdForToken(token: string | undefined): Promise<string | undefined> {
+export async function getChurchSessionForToken(token: string | undefined): Promise<{ churchId: string; memberId: string | null } | undefined> {
   if (!token) return undefined;
-  if (token === DASHBOARD_DEMO_TOKEN) return DEMO_CHURCH_ID;
+  if (token === DASHBOARD_DEMO_TOKEN) return { churchId: DEMO_CHURCH_ID, memberId: null };
   let record = sessions.get(token);
   if (!record) {
     const row = await loadSession(token, "church");
     if (!row?.church_id) return undefined;
-    record = { churchId: row.church_id, createdAt: new Date(row.created_at).getTime() };
+    record = { churchId: row.church_id, memberId: row.member_id ?? null, createdAt: new Date(row.created_at).getTime() };
     sessions.set(token, record);
   }
   if (Date.now() - record.createdAt > SESSION_TTL_MS) {
     await destroySession(token).catch(() => sessions.delete(token));
     return undefined;
   }
-  return record.churchId;
+  return { churchId: record.churchId, memberId: record.memberId ?? null };
+}
+
+export async function getChurchIdForToken(token: string | undefined): Promise<string | undefined> {
+  return (await getChurchSessionForToken(token))?.churchId;
 }
 
 export interface AuthedRequest extends Request {
   churchId?: string;
+  /** Null when the account holder is signed in; a church_members id for a team member. */
+  memberId?: string | null;
   isPublicDemo?: boolean;
 }
 
@@ -157,17 +180,18 @@ export async function requireChurchAuth(req: AuthedRequest, res: Response, next:
   if (token === DASHBOARD_DEMO_TOKEN && !allowsDashboardDemoRequest(req.method, req.originalUrl.split("?")[0])) {
     return res.status(403).json({ message: "This request is not available in the public demo.", code: "DEMO_READ_ONLY" });
   }
-  let churchId: string | undefined;
+  let session: { churchId: string; memberId: string | null } | undefined;
   try {
-    churchId = await getChurchIdForToken(token);
+    session = await getChurchSessionForToken(token);
   } catch (err: any) {
     console.error("[auth] session lookup failed:", err?.message ?? err);
     return res.status(503).json({ message: "Sign-in check is temporarily unavailable. Please try again." });
   }
-  if (!churchId) {
+  if (!session) {
     return res.status(401).json({ message: "Not authenticated" });
   }
-  req.churchId = churchId;
+  req.churchId = session.churchId;
+  req.memberId = session.memberId;
   next();
 }
 
