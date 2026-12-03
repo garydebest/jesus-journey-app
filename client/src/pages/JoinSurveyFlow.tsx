@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useRoute, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { JJLogo } from "@/lib/logo";
 import { MaturityQuestion } from "./MaturityQuestion";
 import { ItemQuestion } from "./ItemQuestion";
@@ -56,6 +57,8 @@ function JoinSurveyContent({ code, isDemo }: { code: string; isDemo: boolean }) 
   const [meta, setMeta] = useState<{ waveLabel: string; churchName: string } | null>(isDemo ? PARTICIPANT_DEMO_META : null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [ethnicityPreset, setEthnicityPreset] = useState<EthnicityPreset>("international");
+  // Honour-system reminder shown once a valid church code is accepted, before the first question.
+  const [onceReminderOpen, setOnceReminderOpen] = useState(true);
   const surveyItems = surveyItemsFor(state.preMaturity);
   const TOTAL_ITEM_STEPS = surveyItems.length;
   const TOTAL_STEPS = TOTAL_ITEM_STEPS + 3 + DEMOGRAPHICS.length;
@@ -220,6 +223,34 @@ function JoinSurveyContent({ code, isDemo }: { code: string; isDemo: boolean }) 
           </div>
           <SurveyCopyright className="pt-4" />
         </div>
+        <Dialog open={onceReminderOpen} onOpenChange={setOnceReminderOpen}>
+          <DialogContent className="max-w-md" data-testid="dialog-once-reminder">
+            <DialogHeader>
+              <DialogTitle>Before you begin</DialogTitle>
+              <DialogDescription asChild>
+                <div className="space-y-3 text-sm leading-relaxed">
+                  <p>Please complete your church's survey only once so that each person is counted once in the church's results.</p>
+                  <p>If you'd like to explore the questions first, take the individual survey without a church code, then return here when you're ready to submit your church response.</p>
+                </div>
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter className="gap-2 sm:gap-2">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  window.open(`${window.location.pathname}#/survey`, "_blank", "noopener,noreferrer");
+                  setOnceReminderOpen(false);
+                }}
+                data-testid="button-try-individual-first"
+              >
+                Try the individual survey first
+              </Button>
+              <Button onClick={() => setOnceReminderOpen(false)} data-testid="button-continue-church-survey">
+                Continue to church survey
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </div>
     );
   }
