@@ -2,6 +2,14 @@ import { useState, useEffect } from "react";
 import { useRoute, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { JJLogo } from "@/lib/logo";
 import { MaturityQuestion } from "./MaturityQuestion";
 import { ItemQuestion } from "./ItemQuestion";
@@ -55,6 +63,8 @@ function JoinSurveyContent({ code, isDemo }: { code: string; isDemo: boolean }) 
   const [comment, setComment] = useState("");
   const [meta, setMeta] = useState<{ waveLabel: string; churchName: string } | null>(isDemo ? PARTICIPANT_DEMO_META : null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  // "Please complete only once" reminder, shown once the code is accepted and before question 1.
+  const [onceReminderOpen, setOnceReminderOpen] = useState(true);
   const [ethnicityPreset, setEthnicityPreset] = useState<EthnicityPreset>("international");
   const surveyItems = surveyItemsFor(state.preMaturity);
   const TOTAL_ITEM_STEPS = surveyItems.length;
@@ -88,6 +98,14 @@ function JoinSurveyContent({ code, isDemo }: { code: string; isDemo: boolean }) 
       cancelled = true;
     };
   }, [code, isDemo]);
+
+  function openIndividualSurvey() {
+    // New tab, so this church survey stays open and ready when the participant returns.
+    const url = `${window.location.origin}${window.location.pathname}#/survey`;
+    const win = window.open(url, "_blank");
+    if (win) win.opener = null;
+    else setLocation("/survey"); // Pop-up blocked: fall back to this tab.
+  }
 
   function progressFor(s: Screen): number {
     const total = TOTAL_STEPS + 1; // + comment step
@@ -220,6 +238,30 @@ function JoinSurveyContent({ code, isDemo }: { code: string; isDemo: boolean }) 
           </div>
           <SurveyCopyright className="pt-4" />
         </div>
+        <AlertDialog open={onceReminderOpen} onOpenChange={setOnceReminderOpen}>
+          <AlertDialogContent data-testid="dialog-complete-once">
+            <AlertDialogHeader>
+              <AlertDialogTitle>Before you begin</AlertDialogTitle>
+              <AlertDialogDescription className="space-y-3 text-left leading-relaxed">
+                <span className="block">
+                  Please complete your church’s survey only once so that each person is counted once in the church’s results.
+                </span>
+                <span className="block">
+                  If you’d like to explore the questions first, take the individual survey without a church code,
+                  then return here when you’re ready to submit your church response.
+                </span>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter className="gap-2 sm:gap-2">
+              <Button variant="outline" onClick={openIndividualSurvey} data-testid="button-try-individual-first">
+                Try the individual survey first
+              </Button>
+              <Button onClick={() => setOnceReminderOpen(false)} data-testid="button-continue-church-survey">
+                Continue to church survey
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </div>
     );
   }
