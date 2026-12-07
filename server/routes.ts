@@ -35,7 +35,7 @@ import {
 } from "./auth";
 import * as adminAccounts from "./adminAccounts";
 import * as team from "./churchTeam";
-import { recordChurchSignIn, runUnusedAccountSweep, scheduledDeletionDate, sendSignupEmails } from "./unusedAccounts";
+import { deleteChurchNow, protectionReasons, recordChurchSignIn, runUnusedAccountSweep, scheduledDeletionDate, sendSignupEmails } from "./unusedAccounts";
 import { z } from "zod";
 import { requestPasswordReset, completePasswordReset, changePassword, createAccountSetupLink, PasswordResetError } from "./passwordReset";
 import { PRICING_TIERS, RESPONSE_LIMIT_MESSAGE, priceCentsForTier, publicPricingList, responseLimitForTier, responseLimitForWave, tierForAdults } from "./pricing";
@@ -1311,6 +1311,26 @@ export async function registerRoutes(httpServer: Server, app: Express) {
       if (err instanceof team.TeamError) return res.status(err.status).json({ message: err.message });
       res.status(500).json({ message: "Couldn't remove that person." });
     }
+  });
+
+  // Delete account (December 2026): owner only, and only for accounts that never
+  // purchased a survey and have no responses, reports or admin-entered surveys.
+  const isOwnerAdmin = (req: any) => { const a = (req as AdminRequest).admin; return !a || a.role === "owner"; };
+  app.get("/api/admin/churches/:id/deletable", requireAdminAuth, async (req, res) => {
+    const church = await storage.getChurchById(String(req.params.id));
+    if (!church) return res.status(404).json({ message: "Church not found" });
+    const reasons = await protectionReasons(church);
+    res.json({ deletable: reasons.length === 0, reasons, canDelete: isOwnerAdmin(req) });
+  });
+  app.delete("/api/admin/churches/:id", requireAdminAuth, async (req, res) => {
+    if (!isOwnerAdmin(req)) return res.status(403).json({ message: "Only an owner can delete church accounts." });
+    const result = await deleteChurchNow(String(req.params.id));
+    if (!result.deleted) {
+      if (result.reasons[0] === "account not found") return res.status(404).json({ message: "Church not found" });
+      return res.status(409).json({ message: `This account can't be deleted: it ${result.reasons.join(", ")}.`, reasons: result.reasons });
+    }
+    await adminAccounts.logAdminActivity((req as AdminRequest).admin ?? null, "Deleted church account", `${result.churchName ?? req.params.id} (never purchased)`).catch(() => {});
+    res.json({ ok: true });
   });
 
   // Grouped by church — contact info + every survey wave that church has run.
