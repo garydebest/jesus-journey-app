@@ -66,6 +66,8 @@ export async function protectionReasons(church: Church, client: { query: typeof 
        EXISTS (SELECT 1 FROM survey_waves w WHERE w.church_id = $1
                AND (w.payment_status IN ('paid','refunded') OR w.paid_at IS NOT NULL
                     OR w.stripe_payment_intent_id IS NOT NULL)) AS purchased,
+       EXISTS (SELECT 1 FROM survey_waves w WHERE w.church_id = $1
+               AND (w.pricing_source IS NOT NULL OR w.payment_method IS NOT NULL)) AS admin_entered,
        EXISTS (SELECT 1 FROM respondents r JOIN survey_waves w ON w.id = r.wave_id WHERE w.church_id = $1) AS responses,
        EXISTS (SELECT 1 FROM aggregate_snapshots s WHERE s.church_id = $1) AS reports,
        EXISTS (SELECT 1 FROM debriefing_reports d WHERE d.church_id = $1) AS debriefs,
@@ -74,6 +76,7 @@ export async function protectionReasons(church: Church, client: { query: typeof 
   );
   const r = rows[0] ?? {};
   if (r.purchased) reasons.push("has purchased a survey");
+  if (r.admin_entered) reasons.push("has a survey set up by an administrator");
   if (r.responses) reasons.push("has participant responses");
   if (r.reports || r.debriefs) reasons.push("has saved reports");
   if (r.legacy) reasons.push("has historical records");
@@ -97,6 +100,46 @@ async function logActivity(action: string, detail: string) {
   } catch {}
 }
 
+/** Removes a church and its unpaid survey records. Call inside a transaction after re-checking protectionReasons. */
+async function deleteChurchRecords(client: { query: typeof pool.query }, churchId: string): Promise<void> {
+    const waveIds = `(SELECT id FROM survey_waves WHERE church_id = $1)`;
+    await client.query(`DELETE FROM survey_timeline_phases WHERE wave_id IN ${waveIds}`, [churchId]);
+    await client.query(`DELETE FROM church_email_events WHERE church_id = $1`, [churchId]);
+    if ((await client.query(`SELECT to_regclass('public.church_password_resets') AS t`)).rows[0].t) {
+      await client.query(`DELETE FROM church_password_resets WHERE church_id = $1`, [churchId]);
+    }
+    await client.query(`DELETE FROM survey_waves WHERE church_id = $1`, [churchId]);
+    // Any other linked record makes this fail and roll back, which is the safe outcome.
+    await client.query(`DELETE FROM churches WHERE id = $1`, [churchId]);
+}
+
+/**
+ * Admin "Delete account" (December 2026): deletes a church right away, but only
+ * when it has never purchased a survey and has no responses, reports or history.
+ * Re-checks inside a locked transaction; any linked record rolls everything back.
+ */
+export async function deleteChurchNow(churchId: string): Promise<{ deleted: boolean; reasons: string[]; churchName?: string }> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query(`SELECT * FROM churches WHERE id = $1 FOR UPDATE`, [churchId]);
+    if (!rows[0]) { await client.query("ROLLBACK"); return { deleted: false, reasons: ["account not found"] }; }
+    const church = { id: rows[0].id, name: rows[0].name, primaryContactEmail: rows[0].primary_contact_email } as Church;
+    const reasons = await protectionReasons(church, client as any);
+    if (reasons.length > 0) { await client.query("ROLLBACK"); return { deleted: false, reasons, churchName: church.name }; }
+    await deleteChurchRecords(client as any, churchId);
+    await client.query("COMMIT");
+    await destroySessionsForChurch(churchId).catch((err) => console.error("[delete-account] session sign-out failed:", err?.message ?? err));
+    return { deleted: true, reasons: [], churchName: church.name };
+  } catch (err: any) {
+    await client.query("ROLLBACK").catch(() => {});
+    console.error("[delete-account] delete failed, nothing removed:", err?.message ?? err);
+    return { deleted: false, reasons: ["has other linked records"] };
+  } finally {
+    client.release();
+  }
+}
+
 /** Deletes one never-purchased church and its unpaid survey records, in one transaction. */
 async function deleteUnusedChurch(church: Church, now: Date): Promise<boolean> {
   const client = await pool.connect();
@@ -111,15 +154,7 @@ async function deleteUnusedChurch(church: Church, now: Date): Promise<boolean> {
       await client.query("ROLLBACK");
       return false;
     }
-    const waveIds = `(SELECT id FROM survey_waves WHERE church_id = $1)`;
-    await client.query(`DELETE FROM survey_timeline_phases WHERE wave_id IN ${waveIds}`, [church.id]);
-    await client.query(`DELETE FROM church_email_events WHERE church_id = $1`, [church.id]);
-    if ((await client.query(`SELECT to_regclass('public.church_password_resets') AS t`)).rows[0].t) {
-      await client.query(`DELETE FROM church_password_resets WHERE church_id = $1`, [church.id]);
-    }
-    await client.query(`DELETE FROM survey_waves WHERE church_id = $1`, [church.id]);
-    // Any other linked record makes this fail and roll back, which is the safe outcome.
-    await client.query(`DELETE FROM churches WHERE id = $1`, [church.id]);
+    await deleteChurchRecords(client, church.id);
     await client.query("COMMIT");
     await destroySessionsForChurch(church.id).catch((err) => console.error("[unused-accounts] session sign-out failed:", err?.message ?? err));
     return true;

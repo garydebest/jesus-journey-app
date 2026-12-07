@@ -10,6 +10,7 @@ import { WaveReportView } from "@/components/WaveReportView";
 import { DebriefingReportView } from "@/components/DebriefingReportView";
 import { useAdminAuth, adminApiRequest, adminApiRequestBlob } from "@/lib/adminAuth";
 import { ChurchTeamCard } from "@/components/admin/ChurchTeamCard";
+import { DeleteChurchButton } from "@/components/admin/DeleteChurchButton";
 import type { WaveAggregateSummary } from "@shared/aggregate";
 import type { DebriefingReport } from "@shared/debriefing/types";
 import { ManualSurveyDialog } from "@/components/admin/ManualSurveyDialog";
@@ -659,6 +660,11 @@ export function AdminOverview() {
                       </div>
                     ))}
                   </div>
+                )}
+                {token && myRole === "owner" && !church.isDemo && !church.primaryContactEmail.startsWith("legacy+") && legacySnapshots.length === 0
+                  && waves.every((e) => e.wave.paymentStatus === "unpaid" && !(e.wave as any).paidAt && !(e.wave as any).pricingSource && !(e.wave as any).paymentMethod && e.responseCount === 0) && (
+                  <DeleteChurchButton token={token} churchId={church.id} churchName={church.name}
+                    onDeleted={() => setGroups((gs) => gs.filter((g) => g.church.id !== church.id))} />
                 )}
               </CardContent>
             </Card>
