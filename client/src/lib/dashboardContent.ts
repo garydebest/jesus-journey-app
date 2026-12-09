@@ -45,7 +45,7 @@ export const PREPARE_CARDS: InfoCard[] = [
     icon: "keys",
     title: "Keys to Success",
     highlight: true,
-    statCallout: "50%+ response is representative and trustworthy. Below 25% is not reliable enough to act on.",
+    statCallout: "Aim for broad participation—well above 50% where possible. Check that respondents reflect the wider congregation, and interpret small-group findings cautiously. Participation rate alone does not guarantee representative results.",
     bullets: [
       "Lead pastor support before, during, and after — non-negotiable.",
       "Everyone 16+ can take it — reassure people their answers are anonymous.",
