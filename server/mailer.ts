@@ -50,6 +50,18 @@ function getTransporter() {
   return transporter;
 }
 
+// myjesusjourney.life hosts the survey app only and has no mail server, so
+// nothing sent there can arrive (e.g. the demo login demo@myjesusjourney.life).
+// Refuse those recipients up front instead of handing them to Zoho to bounce.
+const UNDELIVERABLE_DOMAINS = ["myjesusjourney.life"];
+
+export function isUndeliverableAddress(to: string): boolean {
+  return to.split(",").some((addr) => {
+    const domain = addr.trim().replace(/>$/, "").split("@").pop()?.toLowerCase() ?? "";
+    return UNDELIVERABLE_DOMAINS.some((d) => domain === d || domain.endsWith("." + d));
+  });
+}
+
 export interface EmailAttachment { filename: string; content: Buffer; contentType?: string }
 export interface SendEmailArgs {
   to: string;
@@ -67,6 +79,10 @@ export interface SendEmailResult {
 
 /** Like sendEmail, but reports the outcome for the email audit log. Never throws. */
 export async function sendEmailDetailed(args: SendEmailArgs): Promise<SendEmailResult> {
+  if (isUndeliverableAddress(args.to)) {
+    console.warn(`[mailer] Blocked "${args.subject}" — recipient is on a domain with no mail server.`);
+    return { status: "skipped", error: "Recipient domain cannot receive email" };
+  }
   const t = getTransporter();
   if (!t) return { status: "skipped", error: "Mailer is not configured" };
   try {
@@ -91,8 +107,13 @@ export async function sendEmailDetailed(args: SendEmailArgs): Promise<SendEmailR
  * Sends an email via Zoho SMTP. Returns true on success, false if mailer
  * isn't configured (env vars missing) or sending failed — callers should
  * treat false as "did not send" and log/skip accordingly, not throw.
+ * Also returns false, without sending, for myjesusjourney.life recipients.
  */
 export async function sendEmail(args: SendEmailArgs): Promise<boolean> {
+  if (isUndeliverableAddress(args.to)) {
+    console.warn(`[mailer] Blocked "${args.subject}" to ${args.to} — domain has no mail server.`);
+    return false;
+  }
   const t = getTransporter();
   if (!t) {
     console.warn(`[mailer] Skipped sending "${args.subject}" to ${args.to} — ZOHO_SMTP_USER/ZOHO_SMTP_PASS not set.`);
