@@ -88,6 +88,7 @@ export function AdminJourneyPanel({ token, churchName, wave, isDemo, onChanged }
           <Button size="sm" variant="outline" disabled={isDemo || busy || !!wave.orientationCompletedAt || orientationDate === (wave.orientationBookedAt ?? "")}
             onClick={() => patch({ orientationBookedAt: orientationDate || null }, "Orientation booking date saved.")}>Save</Button>
         </div>
+        {!wave.orientationBookedAt && !wave.orientationCompletedAt && <p className="text-xs text-muted-foreground">Calendly orientation bookings fill this in automatically and stop the reminder emails. If a booking arrives another way, save the date here.</p>}
         {canCompleteOrientation && !confirming && <Button size="sm" disabled={isDemo || busy} onClick={() => setConfirming(true)} data-testid="button-mark-orientation-complete">Mark orientation complete</Button>}
         {confirming && (
           <div className="rounded-md border border-amber-300 bg-amber-50 dark:bg-amber-950/30 p-3 space-y-2" role="alertdialog" aria-label="Confirm orientation complete">

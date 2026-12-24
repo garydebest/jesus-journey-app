@@ -34,7 +34,7 @@ export function PanelPrepare({ church, currentWave, isDemo = false, onOpenSettin
             <>
               <p className="text-sm text-muted-foreground leading-relaxed">Please complete your required Jesus Journey Survey Orientation before activating your participant code. Booking does not activate the code; your facilitator marks the orientation complete after your call.</p>
               {currentWave.orientationBookedAt && <p className="text-sm font-medium" role="status">Booked for {longDate(currentWave.orientationBookedAt)}.</p>}
-              <BookingButton kind="orientation" disabled={isDemo} />
+              <BookingButton kind="orientation" disabled={isDemo} waveId={currentWave.id} />
             </>
           )}
           <div className="pt-1 space-y-2">

@@ -22,7 +22,7 @@ export function PanelInterpret({ latestReport = null, isDemo = false }: { latest
         <p className="text-sm font-medium">Before the meeting, ask participants to:</p>
         <ol className="list-decimal pl-5 space-y-1 text-sm text-muted-foreground">{DEBRIEF_PREP_STEPS.map((s) => <li key={s}>{s}</li>)}</ol>
         <div className="flex flex-wrap items-start gap-2">
-          {needsBooking && <BookingButton kind="debrief" disabled={isDemo} />}
+          {needsBooking && <BookingButton kind="debrief" disabled={isDemo} waveId={latestReport?.id} />}
           {latestReport?.debriefBookedAt && !latestReport.debriefCompletedAt && <p className="text-sm font-medium" role="status">Your debrief is booked for {new Date(latestReport.debriefBookedAt + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}.</p>}
           {!latestReport && <p className="text-sm text-muted-foreground">Booking opens when your reports are ready.</p>}
         </div>

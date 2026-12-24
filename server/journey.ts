@@ -102,7 +102,7 @@ function contextFor(church: Church, wave: SurveyWave | null, recipient: Recipien
     dashboardUrl: `${base}/#/dashboard`,
     collectUrl: `${base}/#/dashboard?tab=collect`,
     reportsUrl: `${base}/#/dashboard?tab=your-surveys`,
-    orientationUrl: booking.orientationUrl,
+    orientationUrl: tagSurvey(booking.orientationUrl, wave?.id),
     debriefUrl: tagSurvey(booking.debriefUrl, wave?.id),
     debriefDate: displayDate(wave?.debriefBookedAt),
     discoveryUrl: booking.discoveryUrl,
