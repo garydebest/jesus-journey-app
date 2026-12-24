@@ -1,7 +1,10 @@
-// Calendly webhook: when a church books the "Debriefing Call", record the
-// booking date on its closed survey and send the Survey Review (once).
+// Calendly webhook. When a church books its orientation, record the date on
+// its paid survey, which stops the orientation reminders. Booking never marks
+// orientation complete; a facilitator does that. When a church books the
+// "Debriefing Call", record the date on its closed survey and send the Survey
+// Review (once).
 //
-// Matching: the app adds utm_content=<waveId> to every debrief booking link,
+// Matching: the app adds utm_content=<waveId> to its booking links,
 // and Calendly returns it in the webhook's `tracking`. If that is missing
 // (for example, the link was forwarded or copied), the invitee's email is
 // matched to the church's primary contact. Anything unmatched is reported to
@@ -33,6 +36,13 @@ export function isDebriefEvent(scheduledEvent: any): boolean {
   return /debrief/i.test(String(scheduledEvent?.name ?? ""));
 }
 
+/** Orientation bookings only; Gary's other Calendly events are never touched. */
+export function isOrientationEvent(scheduledEvent: any): boolean {
+  const configured = process.env.CALENDLY_ORIENTATION_EVENT_TYPE_URI?.trim();
+  if (configured) return scheduledEvent?.event_type === configured;
+  return /jesus journey orientation/i.test(String(scheduledEvent?.name ?? ""));
+}
+
 /** The meeting's calendar date (YYYY-MM-DD) in the invitee's own time zone. */
 export function meetingDate(startTime: string, timeZone?: string | null): string | null {
   const d = new Date(startTime);
@@ -60,6 +70,55 @@ async function findWave(p: any): Promise<SurveyWave | undefined> {
   return closed[0];
 }
 
+const awaitsOrientation = (w: SurveyWave) => w.paymentStatus === "paid" && w.status === "not_started" && !w.orientationCompletedAt;
+
+/** The paid survey still awaiting orientation: by link tag first, then by the invitee's email. */
+async function findOrientationWave(p: any): Promise<SurveyWave | undefined> {
+  const tagged = String(p?.tracking?.utm_content ?? "").trim();
+  if (tagged) {
+    const wave = await storage.getWaveById(tagged);
+    if (wave) return awaitsOrientation(wave) ? wave : undefined;
+  }
+  const email = String(p?.email ?? "").trim().toLowerCase();
+  const church = email ? await storage.getChurchByEmail(email) : undefined;
+  if (!church) return undefined;
+  const waiting = (await storage.getWavesByChurch(church.id)).filter(awaitsOrientation);
+  // More than one candidate is a guess, so leave it for a person to record.
+  return waiting.length === 1 ? waiting[0] : undefined;
+}
+
+async function handleOrientationEvent(event: string, p: any, ev: any, who: string, when: string): Promise<CalendlyOutcome> {
+  if (event === "invitee.created") {
+    const date = meetingDate(ev.start_time, p.timezone);
+    const wave = await findOrientationWave(p);
+    if (!wave || !date) {
+      await notifyInternal("Calendly orientation booking needs matching", [
+        `An orientation was booked by ${who} for ${when}, but it could not be matched to a paid survey awaiting orientation.`,
+        "Please record the orientation date in the admin panel for the right church; saving it stops the orientation reminders.",
+      ]);
+      return "unmatched";
+    }
+    await storage.updateWaveJourney(wave.id, { orientationBookedAt: date });
+    return wave.orientationBookedAt ? "rescheduled" : "booked";
+  }
+  if (event === "invitee.canceled") {
+    if (p.rescheduled) return "ignored"; // a new invitee.created follows with the new time
+    const wave = await findOrientationWave(p);
+    // Only clear the date this booking set: the church may already have booked another time.
+    const clears = !!wave?.orientationBookedAt && wave.orientationBookedAt === meetingDate(ev.start_time, p.timezone);
+    if (wave && clears) await storage.updateWaveJourney(wave.id, { orientationBookedAt: null });
+    await notifyInternal("Calendly orientation canceled", [
+      `${who} canceled the orientation that was set for ${when}.`,
+      !wave ? "It could not be matched to a paid survey awaiting orientation."
+        : clears ? "The orientation date was cleared, so the church can book again from its dashboard. Please follow up if it does not rebook."
+        : wave.orientationBookedAt ? `The church's recorded orientation date is ${wave.orientationBookedAt}, so it was left in place. Please check that it is right.`
+        : "No orientation date was recorded for the church, so nothing changed.",
+    ], wave);
+    return "canceled";
+  }
+  return "ignored";
+}
+
 async function notifyInternal(subject: string, lines: string[], wave?: SurveyWave) {
   const church = wave ? await storage.getChurchById(wave.churchId) : undefined;
   const facilitator = church ? await getFacilitator(church.assignedAdminId).catch(() => null) : null;
@@ -78,9 +137,11 @@ export type CalendlyOutcome = "ignored" | "booked" | "rescheduled" | "canceled" 
 export async function handleCalendlyEvent(body: any): Promise<CalendlyOutcome> {
   const p = body?.payload;
   const ev = p?.scheduled_event;
-  if (!p || !ev || !isDebriefEvent(ev)) return "ignored";
+  if (!p || !ev) return "ignored";
   const who = `${p.name ?? "Unknown"} <${p.email ?? "no email"}>`;
   const when = ev.start_time ? new Date(ev.start_time).toUTCString() : "unknown time";
+  if (isOrientationEvent(ev)) return handleOrientationEvent(body.event, p, ev, who, when);
+  if (!isDebriefEvent(ev)) return "ignored";
 
   if (body.event === "invitee.created") {
     const date = meetingDate(ev.start_time, p.timezone);

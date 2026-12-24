@@ -136,6 +136,46 @@ await test("daily sweep: orientation reminders at 48h, no duplicates, stop once 
   void w;
 });
 
+await test("Calendly orientation: booking stops reminders, never unlocks activation; reschedule and cancel behave", async () => {
+  const { handleCalendlyEvent } = await import("../server/calendly");
+  const c = await makeChurch();
+  const w = await makeWave(c.id, { paidAt: new Date(Date.now() - 12 * 86400000).toISOString() });
+  const ev = (event: string, start: string, extra: any = {}) => ({ event, payload: { email: "someone-else@example.org", name: "Pat", timezone: "America/Vancouver", tracking: { utm_content: w.id },
+    scheduled_event: { name: "Jesus Journey Orientation", start_time: start }, ...extra } });
+  const date = async () => (await storage.getWaveById(w.id))!.orientationBookedAt;
+  clear();
+  assert.equal(await handleCalendlyEvent(ev("invitee.created", "2027-01-13T17:00:00Z", { scheduled_event: { name: "Discovery Meeting", start_time: "2027-01-13T17:00:00Z" } })), "ignored");
+  assert.equal(await date(), null);
+  assert.equal(await handleCalendlyEvent(ev("invitee.created", "2027-01-14T03:30:00Z")), "booked");
+  assert.equal(await date(), "2027-01-13", "date is in the invitee's time zone");
+  assert.equal((await storage.getWaveById(w.id))!.orientationCompletedAt, null, "booking does not complete orientation");
+  await J.runJourneySweep();
+  assert.equal((await storage.getEmailEventsByWave(w.id)).length, 0, "no reminder or follow-up alert once booked");
+  assert.equal(await handleCalendlyEvent(ev("invitee.canceled", "2027-01-14T03:30:00Z", { rescheduled: true })), "ignored");
+  assert.equal(await handleCalendlyEvent(ev("invitee.created", "2027-01-20T17:00:00Z")), "rescheduled");
+  assert.equal(await date(), "2027-01-20");
+  assert.equal(await handleCalendlyEvent(ev("invitee.canceled", "2027-01-14T03:30:00Z")), "canceled");
+  assert.equal(await date(), "2027-01-20", "canceling an older booking keeps the newer date");
+  clear();
+  assert.equal(await handleCalendlyEvent(ev("invitee.canceled", "2027-01-20T17:00:00Z")), "canceled");
+  assert.equal(await date(), null);
+  assert.equal(outboxFor((m) => m.to === "admin@jesusjourney.life" && m.subject.startsWith("Calendly orientation canceled") && m.subject.includes(c.name)).length, 1);
+  // An untagged link (forwarded or copied) still matches the primary contact's email.
+  assert.equal(await handleCalendlyEvent(ev("invitee.created", "2027-01-21T17:00:00Z", { tracking: {}, email: c.primaryContactEmail.toUpperCase() })), "booked");
+  assert.equal(await date(), "2027-01-21");
+  clear();
+  assert.equal(await handleCalendlyEvent(ev("invitee.created", "2027-01-21T17:00:00Z", { tracking: {}, email: "nobody@example.org" })), "unmatched");
+  assert.equal(outboxFor((m) => m.subject === "Calendly orientation booking needs matching").length, 1);
+  // A completed orientation is never altered.
+  await storage.updateWaveJourney(w.id, { orientationCompletedAt: new Date() });
+  assert.equal(await handleCalendlyEvent(ev("invitee.created", "2027-02-01T17:00:00Z")), "unmatched");
+  assert.equal(await date(), "2027-01-21");
+  // With the event type configured, only that exact event counts.
+  process.env.CALENDLY_ORIENTATION_EVENT_TYPE_URI = "https://api.calendly.com/event_types/qa";
+  try { assert.equal(await handleCalendlyEvent(ev("invitee.created", "2027-02-01T17:00:00Z")), "ignored"); }
+  finally { delete process.env.CALENDLY_ORIENTATION_EVENT_TYPE_URI; }
+});
+
 await test("daily sweep: third orientation reminder also alerts the internal team", async () => {
   const c = await makeChurch();
   await makeWave(c.id, { paidAt: new Date(Date.now() - 12 * 86400000).toISOString() });

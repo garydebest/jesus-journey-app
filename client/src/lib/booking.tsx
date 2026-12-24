@@ -52,7 +52,7 @@ export function BookingButton({ kind, variant = "default", size = "default", cla
   const config = useBookingConfig();
   const label = kind === "orientation" ? "Book your orientation" : "Book your results debrief";
   if (!config) return <Button variant={variant} size={size} className={className} disabled>{label}</Button>;
-  const href = kind === "orientation" ? config.orientationUrl : withSurveyTag(config.debriefUrl, waveId);
+  const href = withSurveyTag(kind === "orientation" ? config.orientationUrl : config.debriefUrl, waveId);
   if (!href || disabled) {
     return <p className="text-sm text-muted-foreground rounded-md bg-muted/50 px-3 py-2" role="note" data-testid={`booking-fallback-${kind}`}>
       {disabled ? "Booking is not available in the demo." : config.fallbackMessage}

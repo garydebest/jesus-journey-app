@@ -1862,8 +1862,8 @@ export async function registerRoutes(httpServer: Server, app: Express) {
   });
 
   // -------------------------------------------------------------------
-  // Calendly webhook — a booked "Debriefing Call" records the debrief date and
-  // emails the Survey Review once. Signed with CALENDLY_WEBHOOK_SIGNING_KEY.
+  // Calendly webhook — a booked orientation records its date (stopping reminders);
+  // a booked "Debriefing Call" records its date and emails the Survey Review once. Signed with CALENDLY_WEBHOOK_SIGNING_KEY.
   app.post("/api/calendly/webhook", async (req, res) => {
     const key = process.env.CALENDLY_WEBHOOK_SIGNING_KEY;
     if (!key) return res.status(503).json({ error: "Calendly webhook not configured" });

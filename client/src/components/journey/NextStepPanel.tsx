@@ -92,7 +92,7 @@ export function NextStepPanel({ state, current, latestReport, isDemo, onNavigate
         {state === "plan" && isDemo && <DemoBookingNote />}
         {state === "plan" && go("Start planning", "your-surveys", "present-survey-title", "button-next-start-planning")}
         {state === "purchased" && <>
-          {!current?.orientationBookedAt && <BookingButton kind="orientation" disabled={isDemo} />}
+          {!current?.orientationBookedAt && <BookingButton kind="orientation" disabled={isDemo} waveId={current?.id} />}
           {go("Go to Prepare", "prepare", undefined, "button-next-prepare", current?.orientationBookedAt ? "default" : "outline")}
         </>}
         {state === "ready_to_activate" && go("Confirm and activate", "your-surveys", "present-survey-title", "button-next-activate")}

@@ -163,7 +163,7 @@ export function SurveyPlanner({ token, wave, isDemo = false, demoPlan, onChanged
         <div className="rounded-lg border border-amber-300 bg-amber-50 dark:bg-amber-950/30 p-4 space-y-3" role="note" data-testid="orientation-gate">
           <p className="text-sm font-medium">Your survey has been purchased. Please complete your required Jesus Journey Survey Orientation before activating your participant code.</p>
           <p className="text-xs text-muted-foreground">Booking the appointment does not activate the code. After your orientation call, your facilitator marks it complete and this button unlocks. You can save your provisional plan in the meantime.</p>
-          <BookingButton kind="orientation" disabled={isDemo} />
+          <BookingButton kind="orientation" disabled={isDemo} waveId={wave?.id} />
         </div>
       )}
       {!paid && (
