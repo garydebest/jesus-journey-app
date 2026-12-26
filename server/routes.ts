@@ -33,6 +33,7 @@ import {
   type AdminRequest,
   type AuthedRequest,
 } from "./auth";
+import { canAccessChurch, facilitatorWave, isOwner, limitFacilitators } from "./facilitatorAccess";
 import * as adminAccounts from "./adminAccounts";
 import * as team from "./churchTeam";
 import { deleteChurchNow, protectionReasons, recordChurchSignIn, runUnusedAccountSweep, scheduledDeletionDate, sendSignupEmails } from "./unusedAccounts";
@@ -1189,6 +1190,11 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     }
   });
 
+  // Every admin route below this line: owners pass, facilitators are held to
+  // their assigned churches and permitted actions (server/facilitatorAccess.ts).
+  app.use("/api/admin", requireAdminAuth, limitFacilitators);
+  const waveFor = (req: any, wave: any) => isOwner((req as AdminRequest).admin) ? adminWave(wave) : facilitatorWave(adminWave(wave));
+
   // Record who did what for every administrator action on a church survey
   // (closing, journey updates, email resends, and opening reports).
   app.use("/api/admin/waves/:id", (req, res, next) => {
@@ -1227,14 +1233,16 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     next();
   });
 
-  app.get("/api/admin/overview", requireAdminAuth, async (_req, res) => {
-    const waves = await storage.getAllWaves();
+  app.get("/api/admin/overview", requireAdminAuth, async (req, res) => {
+    const churchById = new Map((await storage.getAllChurches()).map((c) => [c.id, c]));
+    const admin = (req as AdminRequest).admin;
+    const waves = (await storage.getAllWaves()).filter((w) => isOwner(admin) || canAccessChurch(admin, churchById.get(w.churchId) ?? {}));
     const overview = await Promise.all(
       waves.map(async (w) => {
-        const church = await storage.getChurchById(w.churchId);
+        const church = churchById.get(w.churchId);
         const snapshot = await storage.getSnapshotByWave(w.id);
         return {
-          wave: w,
+          wave: isOwner(admin) ? w : waveFor(req, w),
           churchName: church?.name ?? "Unknown",
           churchEmail: church?.primaryContactEmail ?? "",
           responseCount: w.status === "closed" ? snapshot?.respondentCount ?? 0 : await storage.countResponsesByWave(w.id),
@@ -1248,7 +1256,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
   });
 
   // Facilitator assignment: every administrator who hasn't been removed can be assigned.
-  app.get("/api/admin/facilitators", requireAdminAuth, async (_req, res) => {
+  app.get("/api/admin/facilitators", requireAdminAuth, requireAdminOwner, async (_req, res) => {
     try {
       const list = await adminAccounts.listFacilitators();
       res.json({ facilitators: list.map(({ id, name }) => ({ id, name })) });
@@ -1256,7 +1264,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
       adminAccountError(res, err, "Couldn't load facilitators.");
     }
   });
-  app.patch("/api/admin/churches/:id/facilitator", requireAdminAuth, async (req, res) => {
+  app.patch("/api/admin/churches/:id/facilitator", requireAdminAuth, requireAdminOwner, async (req, res) => {
     const church = await storage.getChurchById(String(req.params.id));
     if (!church) return res.status(404).json({ message: "Church not found" });
     const raw = (req.body as { adminId?: string | null })?.adminId;
@@ -1334,8 +1342,9 @@ export async function registerRoutes(httpServer: Server, app: Express) {
   });
 
   // Grouped by church — contact info + every survey wave that church has run.
-  app.get("/api/admin/churches", requireAdminAuth, async (_req, res) => {
-    const allChurches = await storage.getAllChurches();
+  app.get("/api/admin/churches", requireAdminAuth, async (req, res) => {
+    const admin = (req as AdminRequest).admin;
+    const allChurches = (await storage.getAllChurches()).filter((c) => canAccessChurch(admin, c));
     const allWaves = await storage.getAllWaves();
     const allLegacySnapshots = await storage.getAllLegacySnapshots();
     const result = await Promise.all(
@@ -1348,7 +1357,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
                 const snapshot = await storage.getSnapshotByWave(w.id);
                 const debriefing = await storage.getDebriefingReportByWave(w.id);
                 return {
-                  wave: adminWave(w),
+                  wave: waveFor(req, w),
                   responseCount: w.status === "closed" ? snapshot?.respondentCount ?? 0 : await storage.countResponsesByWave(w.id),
                   hasReport: !!snapshot,
                   hasReportPdf: !!snapshot?.reportPdfPath,
@@ -1396,7 +1405,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
   // -------------------------------------------------------------------
   // Admin-entered church survey with a custom price (see server/manualSurvey.ts)
   // -------------------------------------------------------------------
-  app.post("/api/admin/manual-surveys", requireAdminAuth, async (req, res) => {
+  app.post("/api/admin/manual-surveys", requireAdminAuth, requireAdminOwner, async (req, res) => {
     const admin = (req as AdminRequest).admin;
     const parsed = adminManualSurveySchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Check the form and try again." });
@@ -1477,7 +1486,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
   });
 
   // Stable payment link for an unpaid admin-entered survey (opens a live Stripe Checkout).
-  app.post("/api/admin/waves/:id/payment-link", requireAdminAuth, async (req, res) => {
+  app.post("/api/admin/waves/:id/payment-link", requireAdminAuth, requireAdminOwner, async (req, res) => {
     const wave = await storage.getWaveById(String(req.params.id));
     if (!wave) return res.status(404).json({ message: "Wave not found" });
     if (!isAdminCustomStripeWave(wave) || wave.paymentStatus !== "unpaid" || !wave.paymentLinkToken) {
@@ -1487,7 +1496,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
   });
 
   // The church paid an admin-entered survey outside Stripe after all (or it became complimentary).
-  app.post("/api/admin/waves/:id/mark-paid", requireAdminAuth, async (req, res) => {
+  app.post("/api/admin/waves/:id/mark-paid", requireAdminAuth, requireAdminOwner, async (req, res) => {
     const method = (req.body as any)?.method;
     if (method !== "offline" && method !== "complimentary") return res.status(400).json({ message: "Choose Paid outside Stripe or Complimentary." });
     const wave = await storage.getWaveById(String(req.params.id));
@@ -1529,7 +1538,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     }
   });
 
-  app.post("/api/admin/waves/:id/close", requireAdminAuth, async (req, res) => {
+  app.post("/api/admin/waves/:id/close", requireAdminAuth, requireAdminOwner, async (req, res) => {
     const wave = await storage.getWaveById(String(req.params.id));
     if (!wave) return res.status(404).json({ message: "Wave not found" });
     if (isDemoChurch(wave.churchId)) return res.status(403).json({ message: "The shared demo is read-only." });
@@ -1633,7 +1642,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     if (update.debriefCompletedAt && !wave.debriefCompletedAt) void onDebriefCompleted(wave.id);
     // First time a debrief date is recorded for a closed survey: email the church its Survey Review (sent once).
     if (update.debriefBookedAt && !wave.debriefBookedAt && wave.status === "closed") void onDebriefBooked(wave.id);
-    res.json({ wave: adminWave(updated) });
+    res.json({ wave: waveFor(req, updated) });
   });
 
   // Owner-only: change a survey's response limit regardless of the tier

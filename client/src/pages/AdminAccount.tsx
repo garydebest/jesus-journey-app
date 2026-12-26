@@ -294,8 +294,8 @@ function TeamCard({ token, team, selfId, onChanged }: { token: string; team: Mem
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">Administrator team</CardTitle>
-        <CardDescription>Everyone signs in with their own email, password and authenticator code. Only owners can see this section. "Notice copies" is where a facilitator receives a copy of each internal notice for the churches assigned to them.</CardDescription>
+        <CardTitle className="text-base">Team</CardTitle>
+        <CardDescription>Everyone signs in with their own email, password and authenticator code. Owners have full access. Facilitators see only the churches assigned to them, including reports and comments, without prices or payments. "Notice copies" is where a facilitator receives a copy of each internal notice for the churches assigned to them.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         <div className="divide-y rounded-md border" data-testid="list-admin-team">
@@ -309,7 +309,7 @@ function TeamCard({ token, team, selfId, onChanged }: { token: string; team: Mem
                   {m.status !== "removed" && <button type="button" className="underline" disabled={!!busy} onClick={() => setNoticeEmail(m)}>change</button>}
                 </div>
                 <div className="mt-1 flex gap-1.5">
-                  <Badge variant="outline">{m.role === "owner" ? "Owner" : "Administrator"}</Badge>
+                  <Badge variant="outline">{m.role === "owner" ? "Owner" : "Facilitator"}</Badge>
                   <Badge variant={m.status === "active" ? "secondary" : "outline"}>{m.status}</Badge>
                 </div>
               </div>
@@ -324,7 +324,7 @@ function TeamCard({ token, team, selfId, onChanged }: { token: string; team: Mem
                   {m.status === "removed" ? (
                     <Button size="sm" variant="outline" disabled={!!busy} onClick={() => act(m, "restore")}>Restore access</Button>
                   ) : (
-                    <Button size="sm" variant="outline" disabled={!!busy} onClick={() => act(m, "remove", `Remove ${m.name}'s administrator access? They'll be signed out immediately.`)}>Remove access</Button>
+                    <Button size="sm" variant="outline" disabled={!!busy} onClick={() => act(m, "remove", `Remove ${m.name}'s access? They'll be signed out immediately.`)}>Remove access</Button>
                   )}
                 </div>
               )}
@@ -338,8 +338,8 @@ function TeamCard({ token, team, selfId, onChanged }: { token: string; team: Mem
           <div className="space-y-1.5">
             <Label htmlFor="add-role">Role</Label>
             <select id="add-role" className="h-9 rounded-md border border-input bg-background px-2 text-base md:text-sm" value={role} onChange={(e) => setRole(e.target.value as "admin" | "owner")}>
-              <option value="admin">Administrator</option>
-              <option value="owner">Owner (can manage the team)</option>
+              <option value="admin">Facilitator (assigned churches only)</option>
+              <option value="owner">Owner (full access)</option>
             </select>
           </div>
           <Button type="submit" disabled={busy === "add"} data-testid="button-add-admin">{busy === "add" ? "Adding..." : "Add and send setup link"}</Button>

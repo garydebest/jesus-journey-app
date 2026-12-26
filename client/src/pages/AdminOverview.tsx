@@ -138,7 +138,8 @@ export function AdminOverview() {
   const [myRole, setMyRole] = useState<string | null>(null);
   const [savingFacilitatorId, setSavingFacilitatorId] = useState<string | null>(null);
   // "mine" is its own view: every church assigned to me, whatever its category.
-  const visibleGroups = accountFilter === "mine"
+  const isOwner = myRole === "owner";
+  const visibleGroups = myRole === "admin" ? groups : accountFilter === "mine"
     ? groups.filter(g => !!myAdminId && g.church.assignedAdminId === myAdminId)
     : groups.filter(g => accountFilter === "all" || accountCategory(g) === accountFilter);
   const [error, setError] = useState<string | null>(null);
@@ -189,8 +190,10 @@ export function AdminOverview() {
 
   useEffect(() => {
     if (!token) return;
-    adminApiRequest(token, "GET", "/api/admin/facilitators").then(r => r.json()).then(j => setFacilitators(j.facilitators ?? [])).catch(() => {});
-    adminApiRequest(token, "GET", "/api/admin/me").then(r => r.json()).then(j => { setMyAdminId(j?.id ?? null); setMyRole(j?.role ?? null); }).catch(() => {});
+    adminApiRequest(token, "GET", "/api/admin/me").then(r => r.json()).then(j => {
+      setMyAdminId(j?.id ?? null); setMyRole(j?.role ?? null);
+      if (j?.role === "owner") adminApiRequest(token, "GET", "/api/admin/facilitators").then(r => r.json()).then(f => setFacilitators(f.facilitators ?? [])).catch(() => {});
+    }).catch(() => {});
   }, [token]);
 
   async function handleAssignFacilitator(churchId: string, adminId: string) {
@@ -384,8 +387,8 @@ export function AdminOverview() {
           <div className="flex items-center gap-3">
             <JJLogo className="h-8 w-12" />
             <div>
-              <div className="text-sm font-semibold">Administrator overview</div>
-              <div className="text-xs text-muted-foreground">All churches, contacts, and surveys</div>
+              <div className="text-sm font-semibold">{isOwner ? "Administrator overview" : "Facilitator overview"}</div>
+              <div className="text-xs text-muted-foreground">{isOwner ? "All churches, contacts, and surveys" : "Churches assigned to you"}</div>
             </div>
           </div>
           <div className="flex gap-2">
@@ -401,9 +404,10 @@ export function AdminOverview() {
       <main className="max-w-5xl mx-auto px-4 py-8 space-y-6">
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h1 className="text-xl font-semibold">Church accounts</h1>
-            <Button size="sm" onClick={() => setManualOpen(true)} data-testid="button-add-manual-survey">Add church survey</Button>
+            <h1 className="text-xl font-semibold">{isOwner ? "Church accounts" : "My churches"}</h1>
+            {isOwner && <Button size="sm" onClick={() => setManualOpen(true)} data-testid="button-add-manual-survey">Add church survey</Button>}
           </div>
+          {isOwner && <>
           <p className="text-sm text-muted-foreground">These are account registrations, not sign-in records. Registering does not purchase a survey or activate a participant code.</p>
           <div className="flex flex-wrap gap-2">
             {[["customers", "Customers & historical records"], ["registered", "Registered, no purchase"], ["demo", "Demo"], ["all", "All accounts"]].map(([value, label]) => <Button key={value} size="sm" variant={accountFilter === value ? "default" : "outline"} aria-pressed={accountFilter === value} onClick={() => setAccountFilter(value)}>{label} ({groups.filter(g => value === "all" || accountCategory(g) === value).length})</Button>)}
@@ -413,6 +417,7 @@ export function AdminOverview() {
               </Button>
             )}
           </div>
+          </>}
         </div>
         {error && (
           <Alert variant="destructive" data-testid="alert-admin-error">
@@ -422,7 +427,7 @@ export function AdminOverview() {
         {loading ? (
           <p className="text-sm text-muted-foreground">Loading churches...</p>
         ) : visibleGroups.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{accountFilter === "mine" ? "No churches are assigned to you yet. Choose your name in a church's Facilitator dropdown." : "No accounts in this category."}</p>
+          <p className="text-sm text-muted-foreground">{myRole === "admin" ? "No churches are assigned to you yet. Gary assigns each church to its facilitator." : accountFilter === "mine" ? "No churches are assigned to you yet. Choose your name in a church's Facilitator dropdown." : "No accounts in this category."}</p>
         ) : (
           visibleGroups.map(({ church, waves, legacySnapshots, scheduledDeletion }) => (
             <Card key={church.id} data-testid={`card-admin-church-${church.id}`}>
@@ -448,8 +453,8 @@ export function AdminOverview() {
                     )}
                   </div>
                   <div className="flex flex-col items-start sm:items-end gap-2">
-                  <Badge variant="secondary">{church.isDemo ? `${waves.length} demo survey` : `${waves.filter(e => e.wave.paymentStatus === "paid").length} purchased${waves.some(e => e.wave.paymentStatus !== "paid") ? ` · ${waves.filter(e => e.wave.paymentStatus !== "paid").length} unpaid` : ""}`}</Badge>
-                  {!church.isDemo && (
+                  {isOwner && <Badge variant="secondary">{church.isDemo ? `${waves.length} demo survey` : `${waves.filter(e => e.wave.paymentStatus === "paid").length} purchased${waves.some(e => e.wave.paymentStatus !== "paid") ? ` · ${waves.filter(e => e.wave.paymentStatus !== "paid").length} unpaid` : ""}`}</Badge>}
+                  {isOwner && !church.isDemo && (
                     <label className="flex items-center gap-2 text-xs text-muted-foreground">
                       Facilitator
                       <select
@@ -538,7 +543,7 @@ export function AdminOverview() {
                           {entry.wave.paymentStatus === "paid" && (
                             <Button size="sm" variant="outline" onClick={() => { setDetailChurch(church); setDetailWaveEntry(entry); }} data-testid={`button-admin-journey-${entry.wave.id}`}>Journey</Button>
                           )}
-                          {entry.wave.paymentStatus && (
+                          {isOwner && entry.wave.paymentStatus && (
                             <StatusTag tone={entry.wave.paymentStatus === "paid" ? "muted" : "warn"} testId={`badge-payment-${entry.wave.id}`}>
                               {entry.wave.paymentStatus}
                               {typeof entry.wave.priceCents === "number"
@@ -645,7 +650,7 @@ export function AdminOverview() {
                                 </Button>
                               )}
                             </>
-                          ) : (
+                          ) : isOwner && (
                             <Button
                               size="sm"
                               variant="outline"
@@ -672,7 +677,7 @@ export function AdminOverview() {
         )}
       </main>
 
-      {token && <ManualSurveyDialog open={manualOpen} onOpenChange={setManualOpen} token={token}
+      {token && isOwner && <ManualSurveyDialog open={manualOpen} onOpenChange={setManualOpen} token={token}
         churches={groups.filter((g) => !g.church.isDemo && !g.church.primaryContactEmail.startsWith("legacy+")).map((g) => ({ id: g.church.id, name: g.church.name, email: g.church.primaryContactEmail }))}
         onCreated={loadChurches} />}
 
@@ -787,7 +792,7 @@ export function AdminOverview() {
                 <span className="text-right">{detailChurch?.surveyCoordinatorEmail ? `${detailChurch.surveyCoordinatorName ?? ""} ${detailChurch.surveyCoordinatorEmail}` : "Not named"}</span>
               </div>
               {detailChurch?.growthPlanInterestAt && <p className="text-xs">Growth Plan interest registered {new Date(detailChurch.growthPlanInterestAt).toLocaleDateString()}.</p>}
-              {token && detailChurch && <ChurchTeamCard key={`team-${detailChurch.id}`} token={token} churchId={detailChurch.id} isDemo={!!detailChurch.isDemo} />}
+              {token && isOwner && detailChurch && <ChurchTeamCard key={`team-${detailChurch.id}`} token={token} churchId={detailChurch.id} isDemo={!!detailChurch.isDemo} />}
               {token && detailChurch && myRole === "owner" && (
                 <ResponseLimitCard key={`limit-${detailWaveEntry.wave.id}`} token={token} isDemo={!!detailChurch.isDemo}
                   wave={detailWaveEntry.wave as ResponseLimitWave} responseCount={detailWaveEntry.responseCount}
