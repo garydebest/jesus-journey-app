@@ -255,8 +255,12 @@ await test("owner removes access (signed out, can't sign in or get links), then 
 
 await test("activity log records sign-ins, account changes and survey actions with the person's name", async () => {
   const { rows: waves } = await pool.query(`SELECT id FROM survey_waves`);
+  // Facilitators open only assigned churches' reports, so assign them all for this check.
+  const { rows: assigned } = await pool.query(`SELECT id, assigned_admin_id FROM churches`);
+  await pool.query(`UPDATE churches SET assigned_admin_id = (SELECT id FROM admin_users WHERE email = $1)`, [NEW_MEMBER]);
   let opened = false;
   for (const w of waves) if ((await get(`/api/admin/waves/${w.id}/report`, memberToken)).status === 200) { opened = true; break; }
+  for (const c of assigned) await pool.query(`UPDATE churches SET assigned_admin_id = $2 WHERE id = $1`, [c.id, c.assigned_admin_id]);
   assert.ok(opened, "a seeded report opened");
   await new Promise((r) => setTimeout(r, 300));
   const a = await get("/api/admin/activity", ownerToken);
@@ -272,20 +276,21 @@ await test("activity log records sign-ins, account changes and survey actions wi
 });
 
 await test("facilitators: list, assign, unassign, owner-only notice email", async () => {
-  const f = await get("/api/admin/facilitators", memberToken);
+  assert.equal((await get("/api/admin/facilitators", memberToken)).status, 403, "assignment is owner-only");
+  const f = await get("/api/admin/facilitators", ownerToken);
   assert.equal(f.status, 200);
   const member = f.json.facilitators.find((x: any) => x.name === "Max Member");
   assert.ok(member, "active member is listed");
   assert.ok(!("noticeEmail" in member), "notice emails are not exposed to every admin");
   const { rows: ch } = await pool.query(`SELECT id FROM churches LIMIT 1`);
   const before = (await pool.query(`SELECT assigned_admin_id FROM churches WHERE id = $1`, [ch[0].id])).rows[0].assigned_admin_id;
-  const set = await call("PATCH", `/api/admin/churches/${ch[0].id}/facilitator`, { adminId: member.id }, memberToken);
+  const set = await call("PATCH", `/api/admin/churches/${ch[0].id}/facilitator`, { adminId: member.id }, ownerToken);
   assert.equal(set.status, 200, JSON.stringify(set.json));
   assert.equal(set.json.church.assignedAdminId, member.id);
-  assert.equal((await call("PATCH", `/api/admin/churches/${ch[0].id}/facilitator`, { adminId: "nobody" }, memberToken)).status, 400);
+  assert.equal((await call("PATCH", `/api/admin/churches/${ch[0].id}/facilitator`, { adminId: "nobody" }, ownerToken)).status, 400);
   const list = await get("/api/admin/churches", memberToken);
   assert.equal(list.json.churches.find((g: any) => g.church.id === ch[0].id).church.assignedAdminId, member.id);
-  assert.equal((await call("PATCH", `/api/admin/churches/${ch[0].id}/facilitator`, { adminId: null }, memberToken)).json.church.assignedAdminId, null);
+  assert.equal((await call("PATCH", `/api/admin/churches/${ch[0].id}/facilitator`, { adminId: null }, ownerToken)).json.church.assignedAdminId, null);
   await pool.query(`UPDATE churches SET assigned_admin_id = $2 WHERE id = $1`, [ch[0].id, before]);
   assert.equal((await post(`/api/admin/team/${member.id}/notice-email`, { email: "max@notices.test" }, memberToken)).status, 403);
   assert.equal((await post(`/api/admin/team/${member.id}/notice-email`, { email: "max@notices.test" }, ownerToken)).status, 200);
