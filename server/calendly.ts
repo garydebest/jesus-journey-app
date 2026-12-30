@@ -15,6 +15,7 @@ import { onDebriefBooked } from "./journey";
 import { sendEmailDetailed } from "./mailer";
 import { internalNotificationsEmail } from "./journeyConfig";
 import { getCycle, setDebrief } from "./movements";
+import { campusForBooking, updateCampusDebrief } from "./multiSite";
 import { getFacilitator } from "./adminAccounts";
 import type { SurveyWave } from "@shared/schema";
 
@@ -42,6 +43,13 @@ export function isOrientationEvent(scheduledEvent: any): boolean {
   const configured = process.env.CALENDLY_ORIENTATION_EVENT_TYPE_URI?.trim();
   if (configured) return scheduledEvent?.event_type === configured;
   return /jesus journey orientation/i.test(String(scheduledEvent?.name ?? ""));
+}
+
+/** The paid campus debrief. Checked before main debriefs, whose name it shares. */
+export function isCampusDebriefEvent(scheduledEvent: any): boolean {
+  const configured = process.env.CALENDLY_CAMPUS_DEBRIEF_EVENT_TYPE_URI?.trim();
+  if (configured && scheduledEvent?.event_type === configured) return true;
+  return /campus\s+debrief/i.test(String(scheduledEvent?.name ?? ""));
 }
 
 /** The meeting's calendar date (YYYY-MM-DD) in the invitee's own time zone. */
@@ -137,6 +145,34 @@ async function handleMovementDebrief(event: string, cycleId: string, p: any, ev:
   }
 }
 
+/** One campus's debrief. It never touches the church's main debrief. */
+async function handleCampusDebrief(event: string, p: any, ev: any, who: string, when: string): Promise<CalendlyOutcome> {
+  if (event !== "invitee.created" && (event !== "invitee.canceled" || p.rescheduled)) return "ignored";
+  const booked = event === "invitee.created", date = meetingDate(ev.start_time, p.timezone);
+  const site = await campusForBooking(String(p?.tracking?.utm_content ?? ""), String(p?.email ?? ""));
+  if (booked) {
+    if (!site || !date) {
+      await notifyInternal("Calendly campus debrief booking needs checking", [
+        `A campus debrief was booked by ${who} for ${when}, but it could not be matched to one campus with a paid debrief and a finished report.`,
+        "Please check that the church paid for it. If it did, record the date for that campus in Admin. If not, cancel the booking in Calendly.",
+      ]);
+      return "unmatched";
+    }
+    await updateCampusDebrief(site.id, { debriefBookedAt: date });
+    return site.debriefBookedAt ? "rescheduled" : "booked";
+  }
+  // Only clear the date this booking set: the campus may already have booked another time.
+  const clears = !!site?.debriefBookedAt && site.debriefBookedAt === date;
+  if (site && clears) await updateCampusDebrief(site.id, { debriefBookedAt: null });
+  await notifyInternal("Calendly campus debrief canceled", [
+    `${who} canceled the campus debrief that was set for ${when}.`,
+    !site ? "It could not be matched to a campus, so nothing changed."
+      : clears ? `The date for ${site.name} was cleared, so the church can book again from its dashboard.`
+      : `The recorded date for ${site.name} is different, so it was left in place.`,
+  ], site ? await storage.getWaveById(site.waveId) : undefined);
+  return "canceled";
+}
+
 async function notifyInternal(subject: string, lines: string[], wave?: SurveyWave) {
   const church = wave ? await storage.getChurchById(wave.churchId) : undefined;
   const facilitator = church ? await getFacilitator(church.assignedAdminId).catch(() => null) : null;
@@ -159,6 +195,7 @@ export async function handleCalendlyEvent(body: any): Promise<CalendlyOutcome> {
   const who = `${p.name ?? "Unknown"} <${p.email ?? "no email"}>`;
   const when = ev.start_time ? new Date(ev.start_time).toUTCString() : "unknown time";
   if (isOrientationEvent(ev)) return handleOrientationEvent(body.event, p, ev, who, when);
+  if (isCampusDebriefEvent(ev)) return handleCampusDebrief(body.event, p, ev, who, when);
   if (!isDebriefEvent(ev)) return "ignored";
   const cycleId = /^movement:(.+)$/.exec(String(p?.tracking?.utm_content ?? "").trim())?.[1];
   if (cycleId) return handleMovementDebrief(body.event, cycleId, p, ev, who, when);

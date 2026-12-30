@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 // Monthly payouts. A completed church debrief records what is owed: $300 CAD to
-// a facilitator Gary pays, or the movement credit if the movement provided them.
+// a facilitator Gary pays ($200 for a campus debrief), or the movement credit if the movement provided them.
 //
 // On the 1st, last month's debriefs become one draft invoice for each payee. The
 // payee confirms it, confirmed invoices are drafted as one Wise batch, and Gary
@@ -10,8 +10,8 @@
 // ---------------------------------------------------------------------------
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import type { PoolClient } from "pg";
-import type { Church, SurveyWave } from "@shared/schema";
-import { FACILITATOR_FEE_CENTS, gstOn, monthName, normalizeGst, previousMonth, type InvoiceStatus, type InvoiceView } from "@shared/payouts";
+import type { Church, SurveyWave, WaveCampus } from "@shared/schema";
+import { CAMPUS_DEBRIEF_FEE_CENTS, FACILITATOR_FEE_CENTS, gstOn, monthName, normalizeGst, previousMonth, type InvoiceStatus, type InvoiceView } from "@shared/payouts";
 import type { PricingRegion } from "./currency";
 import { appBaseUrl, internalNotificationsEmail } from "./journeyConfig";
 import { layout, type Block } from "./journeyTemplates";
@@ -66,8 +66,11 @@ async function payeeId(kind: Payee["kind"], refId: string): Promise<string> {
   return (await one<{ id: string }>("INSERT INTO payout_payees (id, kind, ref_id) VALUES ($1, $2, $3) ON CONFLICT (kind, ref_id) DO UPDATE SET ref_id = EXCLUDED.ref_id RETURNING id", [randomUUID(), kind, refId]))!.id;
 }
 
-/** Called before a debrief is saved as complete. Safe to repeat. Nothing is owed when Gary leads it himself. */
-export async function recordEarning(wave: SurveyWave, church: Church) {
+/** A campus debrief is its own payout item. Main debriefs use the survey's ID. */
+export const campusItemId = (site: WaveCampus) => `campus:${site.id}`;
+
+/** Called before a main debrief, or one campus's debrief, is saved as complete. Safe to repeat. Nothing is owed when Gary leads it himself. */
+export async function recordEarning(wave: SurveyWave, church: Church, site?: WaveCampus) {
   const adminId = church.assignedAdminId;
   if (!adminId) return;
   const person = await one<{ role: string; name: string }>("SELECT role, name FROM admin_users WHERE id = $1", [adminId]);
@@ -77,14 +80,16 @@ export async function recordEarning(wave: SurveyWave, church: Church) {
     FROM movement_facilitators f JOIN movements m ON m.id = f.movement_id WHERE f.admin_id = $1`, [adminId, church.id]);
   const movement = provided.find((m) => m.member);
   const orientation = await one<{ admin_id: string | null }>("SELECT admin_id FROM payout_orientations WHERE wave_id = $1", [wave.id]);
-  const held = !orientation ? "The app has no record of who led the orientation."
+  const held = site ? (provided.length ? "A movement provided this facilitator, and no movement credit has been agreed for campus debriefs." : null)
+    : !orientation ? "The app has no record of who led the orientation."
     : orientation.admin_id !== adminId ? "Someone else led the orientation."
     : provided.length && !movement ? "This facilitator was provided by a movement, but the church is not connected to that movement." : null;
   const payee = movement ? await payeeId("movement", movement.id) : await payeeId("facilitator", adminId);
-  const cents = movement ? TRAINING_FEES[movement.region].credit * 100 : FACILITATOR_FEE_CENTS, currency = movement?.currency ?? "cad";
+  const cents = movement ? TRAINING_FEES[movement.region].credit * 100 : site ? CAMPUS_DEBRIEF_FEE_CENTS : FACILITATOR_FEE_CENTS, currency = movement?.currency ?? "cad";
+  const itemId = site ? campusItemId(site) : wave.id, label = site ? `${church.name}, ${site.name} campus debrief` : church.name;
   const added = await pool.query(`INSERT INTO payout_items (wave_id, payee_id, admin_id, church_name, amount_cents, currency, held_reason) VALUES ($1,$2,$3,$4,$5,$6,$7)
-    ON CONFLICT (wave_id) DO NOTHING`, [wave.id, payee, adminId, church.name, cents, currency, held]);
-  if (added.rowCount && held) void tellGary(`held:${wave.id}`, `Please check a payout for ${church.name}`, `${person.name} completed the debrief, and ${formatPrice(cents, currency)} would be owed. ${held} Approve or remove it in Payouts.`);
+    ON CONFLICT (wave_id) DO NOTHING`, [itemId, payee, adminId, label, cents, currency, held]);
+  if (added.rowCount && held) void tellGary(`held:${itemId}`, `Please check a payout for ${label}`, `${person.name} completed the debrief, and ${formatPrice(cents, currency)} would be owed. ${held} Approve or remove it in Payouts.`);
 }
 
 /** Called before a debrief is marked not complete. Refuses once the payee has confirmed the invoice. */

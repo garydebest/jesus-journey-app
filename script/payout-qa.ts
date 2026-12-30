@@ -141,6 +141,19 @@ await test("a change of facilitator, or a church outside the movement, waits for
   await ok("POST", `/api/admin/payouts/items/${f.wave}/remove`, {}, admin); await ok("POST", `/api/admin/payouts/items/${e.wave}/approve`, {}, admin);
   assert.equal((await call("POST", `/api/admin/payouts/items/${e.wave}/approve`, {}, admin)).status, 409);
 });
+await test("a campus debrief pays $200 when a facilitator leads it, and can be undone", async () => {
+  const site = async (c: { id: string; wave: string }) => { const id = randomUUID(); await q("INSERT INTO campuses (id, church_id, name) VALUES ($1,$2,'North')", [id, c.id]);
+    await q("INSERT INTO wave_campuses (id, wave_id, campus_id, name, join_code, adults, fee_cents, debrief_fee_cents, position, report_status) VALUES ($1,$2,$1,'North',$3,50,20000,20000,0,'reported')", [id, c.wave, `C-${id}`]); return id; };
+  const mark = (c: { wave: string }, id: string, body: object) => ok("PATCH", `/api/admin/waves/${c.wave}/campuses/${id}/debrief`, body, admin), saved = (id: string) => item({ wave: `campus:${id}` });
+  const north = await site(a), given = await site(b);
+  await mark(a, north, { completed: true, ledByOwner: true }); assert.equal(await saved(north), undefined, "nothing is owed when Gary leads it");
+  await mark(a, north, { completed: false }); await mark(a, north, { completed: true }); await mark(a, north, { completed: true });
+  const row = await saved(north); assert.deepEqual([row.amount_cents, row.currency, row.held_reason, row.church_name], [20000, "cad", null, "Church 1, North campus debrief"]);
+  assert.equal((await item(a)).amount_cents, 30000, "the main debrief is separate");
+  await mark(a, north, { completed: false }); assert.equal(await saved(north), undefined);
+  await mark(b, given, { completed: true }); assert.match((await saved(given)).held_reason, /no movement credit/);
+  await ok("POST", `/api/admin/payouts/items/${encodeURIComponent(`campus:${given}`)}/remove`, {}, admin); await mark(b, given, { completed: false });
+});
 let fayLink = "", moLink = "";
 await test("one draft for each payee, emailed once, with links that cannot be guessed", async () => {
   assert.equal((await q("SELECT 1 FROM payout_invoices")).length, 2);

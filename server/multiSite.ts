@@ -3,8 +3,8 @@
 // Rules shared with the browser are in shared/multiSite.ts.
 // ---------------------------------------------------------------------------
 import { randomUUID } from "node:crypto";
-import { and, asc, count, eq, isNull, sql } from "drizzle-orm";
-import { campuses, responses, surveyWaves, waveCampuses, type SurveyWave, type WaveCampus } from "@shared/schema";
+import { and, asc, count, eq, gt, isNull, or, sql } from "drizzle-orm";
+import { campuses, churches, responses, surveyWaves, waveCampuses, type SurveyWave, type WaveCampus } from "@shared/schema";
 import { campusEditSchema, type CampusInput } from "@shared/multiSite";
 import type { z } from "zod";
 import { db, uniqueWaveCode } from "./storage";
@@ -74,6 +74,35 @@ export async function listWaveCampuses(waveId: string): Promise<CampusView[]> {
   return rows.map(({ site, leaderName, leaderEmail }) => ({ ...site, leaderName, leaderEmail, count: site.respondentCount ?? live.get(site.id) ?? 0 }));
 }
 
+/** Tags the booking link, so Calendly tells us which campus was booked. */
+function campusBookingUrl(id: string): string | null {
+  const link = campusDebriefUrl();
+  if (!link) return null;
+  const url = new URL(link);
+  url.searchParams.set("utm_source", "jesus-journey");
+  url.searchParams.set("utm_content", `campus:${id}`);
+  return url.toString();
+}
+
+/** A paid campus debrief with a report and no completed call. Bookings for anything else are reported to Gary. */
+const debriefPending = and(eq(surveyWaves.paymentStatus, "paid"), gt(waveCampuses.debriefFeeCents, 0), eq(waveCampuses.reportStatus, "reported"), isNull(waveCampuses.debriefCompletedAt));
+
+/** The campus a Calendly booking is for: by link tag, or by email when exactly one campus fits. */
+export async function campusForBooking(tag: string, email: string): Promise<WaveCampus | undefined> {
+  const id = /^campus:(.+)$/.exec(tag.trim())?.[1];
+  if (id) {
+    const [row] = await db.select({ site: waveCampuses }).from(waveCampuses).innerJoin(surveyWaves, eq(surveyWaves.id, waveCampuses.waveId)).where(and(eq(waveCampuses.id, id), debriefPending));
+    return row?.site;
+  }
+  const address = email.trim().toLowerCase();
+  if (!address) return undefined;
+  const rows = await db.select({ site: waveCampuses }).from(waveCampuses)
+    .innerJoin(surveyWaves, eq(surveyWaves.id, waveCampuses.waveId))
+    .innerJoin(campuses, eq(campuses.id, waveCampuses.campusId)).innerJoin(churches, eq(churches.id, campuses.churchId))
+    .where(and(debriefPending, or(eq(sql`lower(${campuses.leaderEmail})`, address), eq(sql`lower(${churches.primaryContactEmail})`, address))));
+  return rows.length === 1 ? rows[0].site : undefined;
+}
+
 /** Church dashboard view: no storage paths. Codes appear only once the survey is paid. */
 export function publicCampus(c: CampusView, wave: { paymentStatus?: string | null }) {
   // The booking link is sent only for a paid campus debrief that is ready to book.
@@ -83,7 +112,7 @@ export function publicCampus(c: CampusView, wave: { paymentStatus?: string | nul
     joinCode: wave.paymentStatus === "paid" ? c.joinCode : null, count: c.count,
     debriefPurchased: c.debriefFeeCents > 0, debriefBookedAt: c.debriefBookedAt, debriefCompletedAt: c.debriefCompletedAt,
     reportStatus: c.reportStatus, hasReportPdf: !!c.reportPdfPath, hasCommentsReportPdf: !!c.commentsReportPdfPath,
-    refunded: !!c.refundedCents, debriefBookingUrl: canBook ? campusDebriefUrl() : null,
+    refunded: !!c.refundedCents, debriefBookingUrl: canBook ? campusBookingUrl(c.id) : null,
   };
 }
 

@@ -98,6 +98,7 @@ function Auth({ mode, notice, setMode, onToken }: { mode: Mode; notice: string |
                   {field("startsOn", "Cycle start date", { type: "date", min: todayIso() })}
                 </div>
                 {f.startsOn && <p className="text-xs text-muted-foreground leading-relaxed">Your first cycle runs for 12 months, to {longDate(cycleEnd(f.startsOn, 12))}. Later cycles run for 24 months. At least three churches must finish for a movement report.</p>}
+                <p className="text-xs text-muted-foreground leading-relaxed" data-testid="text-movement-size-note">Your price depends on the number of churches, not their size. Each church chooses its own size when it pays: its average attendance aged 16+, plus 50%. For example, 100 becomes 150.</p>
                 {shown && <div className="rounded-lg border bg-muted/40 p-4 space-y-3" data-testid="movement-price">
                   <p className="flex justify-between gap-3 text-sm font-semibold"><span>Setup fee, due today</span><span>{money(shown.fees.setup * 100, shown.currency)}</span></p>
                   <BalanceTable fees={shown.fees} currency={shown.currency} />

@@ -194,8 +194,26 @@ await test("the church can open campus reports but not campus review files", asy
 });
 await test("the campus debrief link is sent only for a paid debrief that is ready to book", async () => {
   const link = "https://calendly.example.test/campus";
-  assert.deepEqual((await refresh()).campuses.map((c: any) => c.debriefBookingUrl), [link, null, null, null]);
+  assert.deepEqual((await refresh()).campuses.map((c: any) => c.debriefBookingUrl), [`${link}?utm_source=jesus-journey&utm_content=campus%3A${sites[0].id}`, null, null, null]);
   assert.ok(!(await call("GET", "/api/config/booking")).text.includes(link), "never in the public booking settings");
+});
+await test("a campus booking fills in that campus's date and nothing else", async () => {
+  const { handleCalendlyEvent } = await import("../server/calendly");
+  const send = (event: string, o: { tag?: string; email?: string; day?: string; rescheduled?: boolean } = {}) => handleCalendlyEvent({ event, payload: { name: "Pat", email: o.email ?? "someone@example.test", timezone: "America/Vancouver", rescheduled: o.rescheduled,
+    tracking: o.tag ? { utm_content: `campus:${o.tag}` } : {}, scheduled_event: { name: "Jesus Journey Campus Debrief", start_time: `2027-02-${o.day ?? "02"}T18:00:00Z` } } });
+  const dates = async () => (await refresh()).campuses.map((c: any) => c.debriefBookedAt), none = [null, null, null, null], main = (await refresh()).debriefBookedAt;
+  const tag = sites[0].id;
+  assert.equal(await send("invitee.created", { tag }), "booked"); assert.deepEqual(await dates(), ["2027-02-02", null, null, null]);
+  assert.equal(await send("invitee.created", { tag, day: "09" }), "rescheduled");
+  assert.equal(await send("invitee.canceled", { tag, rescheduled: true }), "ignored");
+  assert.equal(await send("invitee.canceled", { tag }), "canceled"); assert.deepEqual(await dates(), ["2027-02-09", null, null, null], "an old booking never clears a newer date");
+  assert.equal(await send("invitee.canceled", { tag, day: "09" }), "canceled"); assert.deepEqual(await dates(), none);
+  for (const i of [1, 2]) assert.equal(await send("invitee.created", { tag: sites[i].id }), "unmatched", "not bought, or no report");
+  assert.equal(await send("invitee.created"), "unmatched"); assert.deepEqual(await dates(), none);
+  const [{ email }] = (await pool.query("SELECT primary_contact_email AS email FROM churches WHERE id = $1", [wave.churchId])).rows;
+  assert.equal(await send("invitee.created", { email: email.toUpperCase() }), "booked", "found by email when only one campus fits");
+  assert.equal(await send("invitee.canceled", { email }), "canceled"); assert.deepEqual(await dates(), none);
+  assert.equal((await refresh()).debriefBookedAt, main, "the main debrief is untouched");
 });
 await test("a campus leader reaches only their campus and the overall report", async () => {
   const w = `/api/waves/${wave.id}`, own = `${w}/campuses/${sites[0].id}`, other = `${w}/campuses/${sites[1].id}`;

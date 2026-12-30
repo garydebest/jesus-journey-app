@@ -326,10 +326,13 @@ export function ChurchDashboard() {
                     <span>Our church has two or more campuses<span className="block text-xs text-muted-foreground">One survey for the whole church, with a separate code and report for each campus.</span></span>
                   </label>
                   {multiSite && <>
+                    <p className="rounded-md border bg-muted/40 p-3 text-sm" data-testid="text-campus-size-note">
+                      <strong>How many adults?</strong> For each campus, enter its average attendance aged 16+, plus 50%. For example, 100 becomes 150.
+                      Attendance alone understates your true size, and the survey can't accept more people than your price range allows.
+                    </p>
                     <CampusFields list={campusList} onChange={setCampusList} debriefPrice={campusFees && pricingTiers[0] ? formatPrice(campusFees.debrief, pricingTiers[0].currency) : "priced below"} />
                     <p className="text-xs text-muted-foreground">
-                      For each campus, a good estimate is its average attendance aged 16+, plus 50%. You'll need responses from at least half
-                      of your combined adults to close the survey. A campus needs at least 30 responses for its own report; if it falls short,
+                      You'll need responses from at least half of your combined adults to close the survey. A campus needs at least 30 responses for its own report; if it falls short,
                       its campus fees are refunded and its answers still count in the overall report.
                     </p>
                   </>}
