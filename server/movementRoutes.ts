@@ -3,7 +3,7 @@
 import { randomBytes } from "node:crypto";
 import type { Express, NextFunction, Request, Response } from "express";
 import { z } from "zod";
-import { movementSignupSchema, type MovementPdfKind } from "@shared/movements";
+import { movementSignupSchema, pilotMovementSchema, movementLeaderSchema, type MovementPdfKind } from "@shared/movements";
 import { requireChurchAuth, type AdminRequest, type AuthedRequest } from "./auth";
 import { getFacilitator, logAdminActivity } from "./adminAccounts";
 import { accountKey, clientAddress, limits, rejectIfLimited } from "./rate-limit";
@@ -63,6 +63,7 @@ export function registerMovementRoutes(app: Express) {
     limits.signupPerAddress.hit(ip);
     const parsed = movementSignupSchema.safeParse(req.body);
     if (!parsed.success) throw new MovementError(400, parsed.error.issues[0]?.message ?? "Please check the form.");
+    if (parsed.data.pilotCode) return res.status(202).json({ message: await movements.continuePilot(parsed.data) });
     if (!isStripeConfigured()) throw new MovementError(503, "Payments are not configured yet. Please try again shortly.");
     const m = await movements.createMovement(parsed.data), token = await movements.createMovementSession(m.id);
     // The account is kept if Stripe cannot be reached: the leader pays from the dashboard.
@@ -163,12 +164,26 @@ export function registerAdminMovementRoutes(app: Express) {
     res.json({ ok: true, ...(detail ? { detail } : {}) });
   });
   app.get("/api/admin/movements", handle(async (_req, res) => res.json({ movements: await Promise.all((await movements.adminMovementList()).map(async (m) => ({ ...m, training: await training.trainingView((await movements.getMovement(m.id))!) }))) })));
+  app.post("/api/admin/movements", handle(async (req, res) => {
+    const parsed = pilotMovementSchema.safeParse(req.body);
+    if (!parsed.success) throw new MovementError(400, parsed.error.issues[0]?.message ?? "Please check the form.");
+    const m = await movements.createPilotMovement(parsed.data);
+    await logAdminActivity((req as AdminRequest).admin ?? null, "Started a movement pilot", m.name).catch(() => {});
+    res.status(201).json({ ok: true, detail: `The pilot is ready. Its code and a link to choose a password are on their way to ${m.leader_email}.` });
+  }));
+  app.post("/api/admin/movements/cycles/:id/pilot", act("Started a movement pilot", async (req, m) => { await movements.startPilot(String(req.params.id)); return `Pilot started. The code is on its way to ${m.leader_email}`; }));
   app.post("/api/admin/movements/:id/churches", act("Asked a church to join a movement", async (req, m) => {
     const { emailed } = await movements.inviteExistingChurch(m, String(req.body?.churchId ?? ""));
     return emailed ? "Confirmation email sent" : "The church was added, but the confirmation email could not be sent. Please try again.";
   }));
   app.delete("/api/admin/movements/:id/churches/:churchId", act("Removed a church from a movement", async (req, m) => movements.removeChurch(m.id, String(req.params.churchId))));
   app.post("/api/admin/movements/:id/code", act("Replaced a movement code", (_req, m) => movements.replaceCode(m)));
+  app.patch("/api/admin/movements/:id/leader", act("Changed a movement's leader", async (req, m) => {
+    const parsed = movementLeaderSchema.safeParse(req.body);
+    if (!parsed.success) throw new MovementError(400, parsed.error.issues[0]?.message ?? "Please check the form.");
+    await movements.changeLeader(m, parsed.data);
+    return `${parsed.data.leaderEmail} is now the leader. A link to choose a password is on its way`;
+  }));
   app.patch("/api/admin/movements/:id/facilitator", act("Set a movement's facilitator", async (req, m) => {
     const adminId = req.body?.adminId ? String(req.body.adminId) : null, facilitator = adminId ? await getFacilitator(adminId) : null;
     if (adminId && !facilitator) throw new MovementError(400, "That facilitator isn't an active administrator.");

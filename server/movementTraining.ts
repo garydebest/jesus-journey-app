@@ -14,7 +14,7 @@ const all = async <T>(text: string, values: unknown[] = []): Promise<T[]> => (aw
 /** Each payment covers one group session. Another can be bought once the paid one has been held. */
 export async function openTrainingCheckout(m: Movement, people: number, origin: string): Promise<string | null> {
   if (!Number.isInteger(people) || people < 1 || people > TRAINING_MAX_PEOPLE) throw new MovementError(400, `Choose between 1 and ${TRAINING_MAX_PEOPLE} people.`);
-  if (!m.code) throw new MovementError(409, "Training can be booked once the setup fee is paid.");
+  if (!(await all("SELECT 1 FROM movement_cycles WHERE movement_id = $1 AND paid_at IS NOT NULL", [m.id])).length) throw new MovementError(409, "Training can be booked once the setup fee is paid.");
   await refreshTraining(m.id);
   const rows = await all<Training>("SELECT * FROM movement_trainings WHERE movement_id = $1 ORDER BY created_at DESC", [m.id]);
   if (rows.some((t) => t.paid_at && !t.held_on)) throw new MovementError(409, "Your training session is already paid for. To add someone to it, write to admin@jesusjourney.life.");

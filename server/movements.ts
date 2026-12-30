@@ -5,6 +5,9 @@
 // A cycle moves: pending_payment -> open -> ended (invoice) -> released,
 // or open -> short (fewer than three churches) -> open again (extended) or
 // refund_requested -> refunded.
+// Gary can start a pilot from pending_payment: churches join and are counted, and
+// paying opens the full cycle with them in it. An unpaid pilot goes back to
+// pending_payment when it ends, and its combined totals are deleted.
 // ---------------------------------------------------------------------------
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
@@ -12,7 +15,7 @@ import { sql } from "drizzle-orm";
 import type { Church, ResponseRow } from "@shared/schema";
 import {
   EXTENSION_MONTHS, FIRST_CYCLE_MONTHS, LATER_CYCLE_MONTHS, MOVEMENT_MIN_CHURCHES, addDays, addMonths, cycleEnd, invitationEmail, longDate,
-  movementBalance, normalizeMovementCode, type CycleView, type MovementPdfKind, type MovementView, type movementSignupSchema,
+  movementBalance, normalizeMovementCode, type CycleView, type MovementPdfKind, type MovementView, type movementSignupSchema, type pilotMovementSchema, type movementLeaderSchema,
 } from "@shared/movements";
 import { isDemoChurch } from "@shared/surveyAccess";
 import type { z } from "zod";
@@ -50,8 +53,8 @@ export const getMovement = (id: string) => one<Movement>("SELECT * FROM movement
 export const getMovementByEmail = (email: string) => one<Movement>("SELECT * FROM movements WHERE leader_email = $1", [email.trim().toLowerCase()]);
 export const getCycle = (id: string) => one<Cycle>(`SELECT ${CYCLE_COLUMNS} FROM movement_cycles WHERE id = $1`, [id]);
 const cyclesOf = (movementId: string) => all<Cycle>(`SELECT ${CYCLE_COLUMNS} FROM movement_cycles WHERE movement_id = $1 ORDER BY number`, [movementId]);
-/** The paid cycle churches can still join. */
-const joinableCycle = (movementId: string) => one<Cycle>(`SELECT ${CYCLE_COLUMNS} FROM movement_cycles WHERE movement_id = $1 AND status = 'open' AND ends_on >= $2 ORDER BY number LIMIT 1`, [movementId, localToday()]);
+/** The paid or pilot cycle churches can still join. */
+const joinableCycle = (movementId: string) => one<Cycle>(`SELECT ${CYCLE_COLUMNS} FROM movement_cycles WHERE movement_id = $1 AND status IN ('open', 'pilot') AND ends_on >= $2 ORDER BY number LIMIT 1`, [movementId, localToday()]);
 
 // ---- Sign-in ----------------------------------------------------------------
 const SESSION_DAYS = 14;
@@ -114,6 +117,10 @@ const toGary = (m: Movement, key: string, subject: string, text: string) => mail
 // ---- Sign-up and setup fee ----------------------------------------------------
 export async function createMovement(input: z.infer<typeof movementSignupSchema>): Promise<Movement> {
   if (input.startsOn < localToday()) throw new MovementError(400, "Choose a start date that has not already passed.");
+  // Without its code, a pilot movement signing up again would get a second, empty record.
+  if (!(await getMovementByEmail(input.leaderEmail)) && await one("SELECT 1 FROM movements m JOIN movement_cycles c ON c.movement_id = m.id WHERE lower(m.name) = lower($1) AND c.status = 'pilot'", [input.name])) {
+    throw new MovementError(409, "A movement with this name already has a pilot. Enter its movement code to continue with it, or write to admin@jesusjourney.life.");
+  }
   const region = regionForCountry(input.country), id = randomUUID();
   const created = await one<Movement>(`INSERT INTO movements (id, name, country, region, currency, leader_name, leader_email, password_hash, expected_churches)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (leader_email) DO NOTHING RETURNING *`,
@@ -129,18 +136,19 @@ async function addCycle(m: Movement, number: number, startsOn: string): Promise<
   return row!;
 }
 
+const awaitingSetup = (c: Cycle) => c.status === "pending_payment" || c.status === "pilot";
 const NEXT_CYCLE_OPENS_DAYS = 60;
 /** The next cycle can be started from 60 days before the current one ends, once that one was not refunded. */
 function nextCycleStart(cycles: Cycle[]): string | null {
   const last = cycles.at(-1), today = localToday();
-  if (!last || last.status === "pending_payment" || last.status === "short" || last.status === "refund_requested") return null;
+  if (!last || awaitingSetup(last) || last.status === "short" || last.status === "refund_requested") return null;
   if (last.status === "refunded") return today;
   if (last.status === "open" && (last.finished_count < MOVEMENT_MIN_CHURCHES || addDays(today, NEXT_CYCLE_OPENS_DAYS) < last.ends_on)) return null;
   const after = addDays(last.ends_on, 1);
   return after > today ? after : today;
 }
 export async function startNextCycle(m: Movement): Promise<Cycle> {
-  const cycles = await cyclesOf(m.id), waiting = cycles.find((c) => c.status === "pending_payment");
+  const cycles = await cyclesOf(m.id), waiting = cycles.find(awaitingSetup);
   if (waiting) return waiting;
   const startsOn = nextCycleStart(cycles);
   if (!startsOn) throw new MovementError(409, "Your next cycle can be started from 60 days before this one ends.");
@@ -151,7 +159,7 @@ export async function startNextCycle(m: Movement): Promise<Cycle> {
 export async function openSetupCheckout(m: Movement, cycleId: string, origin: string): Promise<string | null> {
   const cycle = await getCycle(cycleId);
   if (!cycle || cycle.movement_id !== m.id) throw new MovementError(404, "Cycle not found.");
-  if (cycle.status !== "pending_payment") return null;
+  if (!awaitingSetup(cycle)) return null;
   if (cycle.checkout_session_id) {
     const session = await retrieveCheckoutSession(cycle.checkout_session_id);
     if (session.payment_status === "paid") { await recordSetupPayment(session); return null; }
@@ -184,7 +192,7 @@ export async function replaceCode(m: Movement) {
 export async function recordSetupPayment(session: any): Promise<void> {
   if (session?.payment_status !== "paid") return;
   const cycle = await one<Cycle>(`SELECT ${CYCLE_COLUMNS} FROM movement_cycles WHERE checkout_session_id = $1`, [String(session.id)]);
-  if (!cycle || cycle.status !== "pending_payment") return;
+  if (!cycle || !awaitingSetup(cycle)) return;
   if (Number(session.amount_subtotal) !== cycle.setup_cents || String(session.currency).toLowerCase() !== cycle.currency) {
     console.error(`Movement cycle ${cycle.id}: paid session ${session.id} does not match the setup fee; not activating`);
     return;
@@ -195,25 +203,95 @@ export async function recordSetupPayment(session: any): Promise<void> {
 /** Owner only: the setup fee was paid some other way. */
 export async function markSetupPaid(cycleId: string) {
   const cycle = await getCycle(cycleId);
-  if (!cycle || cycle.status !== "pending_payment") throw new MovementError(409, "This cycle is not waiting for payment.");
+  if (!cycle || !awaitingSetup(cycle)) throw new MovementError(409, "This cycle is not waiting for payment.");
   await activateCycle(cycle, "other", null);
 }
 async function activateCycle(cycle: Cycle, method: string, customerId: string | null) {
   // The full length runs from payment if the chosen start date has already passed.
-  const today = localToday(), startsOn = cycle.starts_on < today ? today : cycle.starts_on;
-  const endsOn = cycleEnd(startsOn, cycle.number === 1 ? FIRST_CYCLE_MONTHS : LATER_CYCLE_MONTHS);
-  const updated = await pool.query("UPDATE movement_cycles SET status = 'open', paid_at = now(), payment_method = $2, starts_on = $3, ends_on = $4 WHERE id = $1 AND status = 'pending_payment'", [cycle.id, method, startsOn, endsOn]);
+  // A pilot keeps its start date, so its churches stay in the cycle, and still gets the full length from payment.
+  const today = localToday(), pilot = cycle.status === "pilot", startsOn = pilot || cycle.starts_on >= today ? cycle.starts_on : today;
+  const endsOn = cycleEnd(pilot ? today : startsOn, cycle.number === 1 ? FIRST_CYCLE_MONTHS : LATER_CYCLE_MONTHS);
+  const updated = await pool.query("UPDATE movement_cycles SET status = 'open', paid_at = now(), payment_method = $2, starts_on = $3, ends_on = $4 WHERE id = $1 AND status = $5", [cycle.id, method, startsOn, endsOn, cycle.status]);
   if (!updated.rowCount) return;
   if (customerId) await pool.query("UPDATE movements SET stripe_customer_id = $2 WHERE id = $1", [cycle.movement_id, customerId]);
   await setNewCode(cycle.movement_id, true);
   const m = (await getMovement(cycle.movement_id))!;
   void toLeader(m, `ready:${cycle.id}`, `Your movement code for ${m.name}`, [
-    { kind: "p", text: `Thank you. ${m.name}'s setup fee is paid, and your cycle runs from ${longDate(startsOn)} to ${longDate(endsOn)}.` },
+    { kind: "p", text: `Thank you. ${m.name}'s setup fee is paid, and your cycle runs from ${longDate(startsOn)} to ${longDate(endsOn)}.${pilot ? " Your pilot churches are already part of it, and your code has not changed." : ""}` },
     { kind: "strong-p", text: `Your movement code:| ${m.code}` },
     { kind: "p", text: "Give this code to the churches you choose. They enter it when they sign up. Your dashboard has an invitation link and an email you can copy. If a church already has a Jesus Journey account, send us its name and we will connect it after the church confirms." },
     dashboardButton(),
   ]);
   void toGary(m, `ready:${cycle.id}`, "Movement setup paid", `${m.leader_name} (${m.leader_email}) set up ${m.name}. It expects ${m.expected_churches} churches. The cycle runs ${longDate(startsOn)} to ${longDate(endsOn)}.`);
+}
+
+/** Owner only: gives the movement its code before it pays, so a few churches can go first. */
+export async function startPilot(cycleId: string, passwordToken?: string) {
+  const today = localToday(), endsOn = cycleEnd(today, FIRST_CYCLE_MONTHS);
+  const done = await pool.query("UPDATE movement_cycles SET status = 'pilot', starts_on = $2, ends_on = $3 WHERE id = $1 AND number = 1 AND status = 'pending_payment'", [cycleId, today, endsOn]);
+  if (!done.rowCount) throw new MovementError(409, "A pilot can be started only before the first setup fee is paid.");
+  const cycle = (await getCycle(cycleId))!;
+  await setNewCode(cycle.movement_id, true);
+  const m = (await getMovement(cycle.movement_id))!, fee = formatPrice(cycle.setup_cents, m.currency);
+  void toLeader(m, `pilot:${cycle.id}:${today}`, `Your pilot code for ${m.name}`, [
+    { kind: "p", text: `Your Jesus Journey pilot is ready. A few of your churches can take part before ${m.name} pays its setup fee.` },
+    { kind: "strong-p", text: `Your movement code:| ${m.code}` },
+    { kind: "p", text: "Give this code to your pilot churches. They enter it when they sign up. Each one pays the standard price and receives its own reports. If a church already has a Jesus Journey account, send us its name before it opens its survey, and we will connect it after the church confirms." },
+    { kind: "p", text: `When you are ready to invite the rest of your churches, pay the setup fee of ${fee} plus any tax from your dashboard. Your pilot churches will count in your movement report. If the fee is not paid by ${longDate(endsOn)}, the pilot ends and its combined totals are deleted.` },
+    ...(passwordToken ? [{ kind: "p", text: `Sign in with this email address, ${m.leader_email}. First, choose a password. This link works once, for 14 days.` } as Block,
+      { kind: "booking", label: "Choose your password", href: `${appBaseUrl()}/#/movement/reset/${passwordToken}` } as Block] : [dashboardButton()]),
+  ]);
+}
+export async function createPilotMovement(input: z.infer<typeof pilotMovementSchema>): Promise<Movement> {
+  const m = await createMovement({ ...input, password: newToken(), startsOn: localToday() }), token = newToken();
+  await pool.query("INSERT INTO movement_tokens (token_hash, movement_id, expires_at) VALUES ($1, $2, now() + interval '14 days')", [hash(token), m.id]);
+  await startPilot((await cyclesOf(m.id))[0].id, token);
+  return m;
+}
+const CHOOSE_PASSWORD_DAYS = 14;
+/** Sign-up with an existing movement code. Pilot churches know the code too, so it never gives access by itself:
+ *  the recorded leader gets a password link, and anyone else is passed to Gary. */
+export async function continuePilot(input: z.infer<typeof movementSignupSchema>): Promise<string> {
+  const m = await one<Movement>("SELECT * FROM movements WHERE code = $1", [normalizeMovementCode(input.pilotCode ?? "")]);
+  if (!m) throw new MovementError(400, "We don't recognise that movement code. Check it, or leave it blank if your movement has not had a pilot.");
+  if (m.leader_email === input.leaderEmail) void requestMovementReset(m.leader_email).catch((err) => console.error("[movement-reset]", err?.message ?? err));
+  else void toGary(m, `leader-request:${input.leaderEmail}:${localToday()}`, "Someone asked to continue a movement pilot", `${input.leaderName} (${input.leaderEmail}) signed up with this movement's code. The leader on record is ${m.leader_name} (${m.leader_email}). If this person should lead the movement, open Movements in Admin and choose Change leader. The code, churches and results stay as they are.`);
+  return "Thank you. Your movement keeps the same code and pilot churches. If this email address belongs to the movement's leader on our records, we have sent it a link to choose a password. Then sign in and pay the setup fee. If not, we will check your request and write to you. No payment has been taken.";
+}
+/** Owner only. The code, churches and results stay with the movement. */
+export async function changeLeader(m: Movement, input: z.infer<typeof movementLeaderSchema>) {
+  const token = newToken(), unusable = await bcrypt.hash(newToken(), 10);
+  try {
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`UPDATE movements SET leader_name = ${input.leaderName}, leader_email = ${input.leaderEmail}, password_hash = ${unusable} WHERE id = ${m.id}`);
+      await tx.execute(sql`DELETE FROM movement_sessions WHERE movement_id = ${m.id}`);
+      await tx.execute(sql`DELETE FROM movement_tokens WHERE movement_id = ${m.id}`);
+      await tx.execute(sql`INSERT INTO movement_tokens (token_hash, movement_id, expires_at) VALUES (${hash(token)}, ${m.id}, now() + make_interval(days => ${CHOOSE_PASSWORD_DAYS}))`);
+    });
+  } catch (err: any) {
+    if ((err?.code ?? err?.cause?.code) === "23505") throw new MovementError(409, "That email address already belongs to another movement account.");
+    throw err;
+  }
+  void toLeader((await getMovement(m.id))!, `leader:${hash(token)}`, `You now lead ${m.name} on Jesus Journey`, [
+    { kind: "p", text: `You can now sign in to ${m.name}'s movement dashboard with this email address. Its code, churches and results have not changed.` },
+    { kind: "p", text: `First, choose a password. This link works once, for ${CHOOSE_PASSWORD_DAYS} days.` },
+    { kind: "booking", label: "Choose your password", href: `${appBaseUrl()}/#/movement/reset/${token}` },
+  ]);
+}
+/** An unpaid pilot has ended. Its combined totals go, and the movement can still pay for a cycle later. */
+async function endPilot(m: Movement, cycle: Cycle) {
+  if (cycle.checkout_session_id) await recordSetupPayment(await retrieveCheckoutSession(cycle.checkout_session_id));
+  const ended = await db.transaction(async (tx) => {
+    const done = await tx.execute(sql`UPDATE movement_cycles SET status = 'pending_payment', running_total = NULL, finished_count = 0, respondent_total = 0 WHERE id = ${cycle.id} AND status = 'pilot' AND ends_on < ${localToday()}`);
+    if (done.rowCount) await tx.execute(sql`DELETE FROM movement_surveys WHERE cycle_id = ${cycle.id}`);
+    return !!done.rowCount;
+  });
+  if (!ended) return;
+  await toLeader(m, `pilot-ended:${cycle.id}:${cycle.ends_on}`, `${m.name}'s pilot has ended`, [
+    { kind: "p", text: "The setup fee was not paid, so the pilot has ended and its combined totals have been deleted. Each church keeps its own reports." },
+    { kind: "p", text: "You can still start a full cycle at any time by paying the setup fee from your dashboard. Your movement code will then work again." }, dashboardButton(),
+  ]);
+  await toGary(m, `pilot-ended:${cycle.id}:${cycle.ends_on}`, "Movement pilot ended without payment", "The combined totals were deleted. Each church keeps its own reports.");
 }
 
 // ---- Connecting churches --------------------------------------------------------
@@ -269,7 +347,7 @@ export async function removeChurch(movementId: string, churchId: string) {
   await db.transaction(async (tx) => {
     // Closing locks the same survey rows, so a survey is either counted first or removed first.
     const surveys = await tx.execute(sql`SELECT s.cycle_id, c.status FROM movement_surveys s LEFT JOIN movement_cycles c ON c.id = s.cycle_id WHERE s.church_id = ${churchId} AND s.movement_id = ${movementId} FOR UPDATE OF s`);
-    if (surveys.rows.some((r) => r.cycle_id && ["open", "short", "ended"].includes(String(r.status)))) throw new MovementError(409, "This church has already closed its survey, so its totals are part of this cycle and it cannot be removed.");
+    if (surveys.rows.some((r) => r.cycle_id && ["open", "pilot", "short", "ended"].includes(String(r.status)))) throw new MovementError(409, "This church has already closed its survey, so its totals are part of this cycle and it cannot be removed.");
     const gone = await tx.execute(sql`DELETE FROM movement_churches WHERE church_id = ${churchId} AND movement_id = ${movementId}`);
     if (!gone.rowCount) throw new MovementError(404, "That church isn't part of this movement.");
     await tx.execute(sql`DELETE FROM movement_surveys WHERE church_id = ${churchId} AND movement_id = ${movementId} AND cycle_id IS NULL`);
@@ -300,7 +378,7 @@ export async function countInMovement(tx: Tx, waveId: string, churchId: string, 
   const [survey] = (await tx.execute(sql`SELECT movement_id FROM movement_surveys WHERE wave_id = ${waveId} AND cycle_id IS NULL FOR UPDATE`)).rows;
   if (!survey) return;
   const today = localToday();
-  const [cycle] = (await tx.execute(sql`SELECT id, running_total FROM movement_cycles WHERE movement_id = ${survey.movement_id} AND status = 'open' AND starts_on <= ${today} AND ends_on >= ${today} FOR UPDATE`)).rows;
+  const [cycle] = (await tx.execute(sql`SELECT id, running_total FROM movement_cycles WHERE movement_id = ${survey.movement_id} AND status IN ('open', 'pilot') AND starts_on <= ${today} AND ends_on >= ${today} FOR UPDATE`)).rows;
   if (!cycle) return;
   if ((await tx.execute(sql`SELECT 1 FROM movement_surveys WHERE cycle_id = ${cycle.id} AND church_id = ${churchId}`)).rowCount) return; // one survey per church in each cycle
   const total = await addToRunningTotal(cycle.running_total, churchName, rows);
@@ -341,6 +419,7 @@ export const advanceCycle = (cycleId: string) => withCycleLock(cycleId, async ()
   let cycle = await getCycle(cycleId);
   if (!cycle) return;
   const m = (await getMovement(cycle.movement_id))!;
+  if (cycle.status === "pilot" && cycle.ends_on < today) return endPilot(m, cycle);
   if (cycle.status === "short") {
     const canExtend = extensionEnd(cycle) !== null;
     await toLeader(m, `short:${cycle.id}:${cycle.ends_on}`, `${m.name}'s cycle has ended with fewer than three finished churches`, [
@@ -468,15 +547,20 @@ export async function markRefunded(cycleId: string) {
 
 /** Daily: end finished cycles, follow up balances and refunds, and remind leaders before a cycle ends. */
 export async function runMovementSweep(): Promise<{ checked: number; errors: string[] }> {
-  const cycles = await all<Cycle>(`SELECT ${CYCLE_COLUMNS} FROM movement_cycles WHERE status IN ('open', 'short', 'ended', 'refund_requested')`);
+  const cycles = await all<Cycle>(`SELECT ${CYCLE_COLUMNS} FROM movement_cycles WHERE status IN ('open', 'pilot', 'short', 'ended', 'refund_requested')`);
   const errors: string[] = [], today = localToday();
   for (const cycle of cycles) {
     try {
       await advanceCycle(cycle.id);
-      if (cycle.status !== "open" || cycle.ends_on < today) continue;
+      if (!["open", "pilot"].includes(cycle.status) || cycle.ends_on < today) continue;
       const m = (await getMovement(cycle.movement_id))!, day = [14, 60].find((d) => addDays(today, d) >= cycle.ends_on);
       // A reminder that would arrive in the first days of a cycle is of no use.
-      if (day) await toLeader(m, `ending-${day}:${cycle.id}:${cycle.ends_on}`, `${m.name}'s cycle ends on ${longDate(cycle.ends_on)}`, [
+      if (day && cycle.status === "pilot") await toGary(m, `pilot-ending-${day}:${cycle.id}:${cycle.ends_on}`, "Movement pilot ending soon", `The setup fee has not been paid. The pilot ends on ${longDate(cycle.ends_on)}, and its combined totals are then deleted.`);
+      if (day && cycle.status === "pilot") await toLeader(m, `pilot-ending-${day}:${cycle.id}:${cycle.ends_on}`, `${m.name}'s pilot ends on ${longDate(cycle.ends_on)}`, [
+        { kind: "p", text: `To keep your pilot churches' combined totals and invite the rest of your churches, pay the setup fee of ${formatPrice(cycle.setup_cents, m.currency)} plus any tax by ${longDate(cycle.ends_on)}. Otherwise the pilot ends and those totals are deleted. Each church keeps its own reports.` },
+        dashboardButton(),
+      ]);
+      else if (day) await toLeader(m, `ending-${day}:${cycle.id}:${cycle.ends_on}`, `${m.name}'s cycle ends on ${longDate(cycle.ends_on)}`, [
         { kind: "p", text: `${cycle.finished_count} ${cycle.finished_count === 1 ? "church has" : "churches have"} finished so far. A church must close its survey by ${longDate(cycle.ends_on)} to be included, and at least three are needed for a report.` },
         dashboardButton("See who has finished"),
       ]);
@@ -496,7 +580,7 @@ export async function runMovementSweep(): Promise<{ checked: number; errors: str
 export async function refreshPayments(movementId: string) {
   for (const cycle of await cyclesOf(movementId)) {
     try {
-      if (cycle.status === "pending_payment" && cycle.checkout_session_id) await recordSetupPayment(await retrieveCheckoutSession(cycle.checkout_session_id));
+      if (awaitingSetup(cycle) && cycle.checkout_session_id) await recordSetupPayment(await retrieveCheckoutSession(cycle.checkout_session_id));
       if (cycle.status === "ended" && cycle.invoice_url) await advanceCycle(cycle.id);
     } catch (err: any) { console.error("[movement-payment-check]", cycle.id, err?.message ?? err); }
   }
@@ -520,17 +604,17 @@ export async function movementView(m: Movement): Promise<MovementView> {
     LEFT JOIN LATERAL (SELECT w.payment_status, w.status FROM survey_waves w WHERE w.church_id = c.id AND w.payment_status = 'paid' AND w.status <> 'closed' ORDER BY w.created_at DESC LIMIT 1) w ON true
     WHERE mc.movement_id = $1 ORDER BY lower(c.name)`, [m.id, current?.id ?? null]);
   const invitationUrl = m.code ? `${appBaseUrl()}/#/church/signup?code=${m.code}` : null;
-  const open = cycles.findLast((c) => c.status === "open");
+  const joinable = (c: Cycle) => c.status === "open" || c.status === "pilot", open = cycles.findLast(joinable);
   return {
     id: m.id, name: m.name, leaderName: m.leader_name, leaderEmail: m.leader_email, country: m.country, expectedChurches: m.expected_churches, currency: m.currency,
     code: m.code, invitationUrl, fees: MOVEMENT_FEES[m.region],
-    invitation: open && m.code && invitationUrl ? invitationEmail({ name: m.name, leaderName: m.leader_name, code: m.code, invitationUrl, endsOn: (cycles.find((c) => c.status === "open") ?? open).ends_on }) : null,
+    invitation: open && m.code && invitationUrl ? invitationEmail({ name: m.name, leaderName: m.leader_name, code: m.code, invitationUrl, endsOn: (cycles.find(joinable) ?? open).ends_on }) : null,
     churches: churches.map((c) => {
       const counted = !!c.cycle_id;
       return {
         churchId: c.id, name: c.name, responses: counted ? c.respondent_count : null,
         status: c.status === "pending" ? "awaiting_confirmation" as const : counted ? "finished" as const : c.wave_status && c.wave_status !== "not_started" ? "collecting" as const : c.payment_status ? "paid" as const : "joined" as const,
-        removable: !(counted && current && ["open", "short", "ended"].includes(current.status)),
+        removable: !(counted && current && ["open", "pilot", "short", "ended"].includes(current.status)),
       };
     }),
     cycles: await Promise.all(cycles.map(async (c): Promise<CycleView> => ({

@@ -534,7 +534,7 @@ export class DatabaseStorage implements IStorage {
         await tx.execute(sql`INSERT INTO movement_surveys (wave_id, church_id, movement_id)
           SELECT ${waveId}, mc.church_id, mc.movement_id FROM movement_churches mc
           WHERE mc.church_id = ${churchId} AND mc.status = 'connected' AND EXISTS (SELECT 1 FROM movement_cycles c WHERE c.movement_id = mc.movement_id
-            AND ((c.status = 'open' AND c.ends_on >= ${localToday()}) OR (c.status = 'short' AND NOT c.extended)))
+            AND ((c.status IN ('open', 'pilot') AND c.ends_on >= ${localToday()}) OR (c.status = 'short' AND NOT c.extended)))
           ON CONFLICT (wave_id) DO NOTHING`);
       }
       const existing = await tx.select().from(surveyTimelinePhases).where(eq(surveyTimelinePhases.waveId, waveId));

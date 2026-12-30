@@ -58,7 +58,7 @@ export function priceCentsForTier(tier: SizeTier, region: PricingRegion): number
   return Math.round(PRICING_TIERS[tier].prices[region] * 100);
 }
 
-/** Multi-site fees (Gary, December 26, 2026): per campus, and per optional one-hour campus debrief. */
+/** Multi-site fees (Gary, December 26, 2026): per campus, and per optional two-hour campus debrief. */
 export const CAMPUS_FEES: Record<PricingRegion, { campus: number; debrief: number }> = {
   canada: { campus: 200, debrief: 200 },
   usa: { campus: 200, debrief: 200 },

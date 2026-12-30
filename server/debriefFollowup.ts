@@ -177,7 +177,7 @@ export interface FathomMeeting {
 
 const DEBRIEF_TITLE = /debrief/i;
 const NOT_DEBRIEF_TITLE = /orientation|discovery/i;
-// One-hour campus calls in a multi-site survey; the follow-up email covers the main debrief only.
+// Two-hour campus calls in a multi-site survey; the follow-up email covers the main debrief only.
 const CAMPUS_DEBRIEF_TITLE = /campus\s+debrief/i;
 const lc = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
 
