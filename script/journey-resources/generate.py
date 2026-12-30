@@ -48,6 +48,7 @@ S = {
 DOCS = [
     ("coordinator-guide", "prepare/jesus-journey-survey-coordinator-guide.pdf", "Prepare"),
     ("campus-leader-guide", "prepare/jesus-journey-campus-leader-guide.pdf", "Prepare"),
+    ("movement-leader-guide", "prepare/jesus-journey-movement-leader-guide.pdf", "Movements"),
     ("orientation-worksheet", "prepare/jesus-journey-orientation-preparation-worksheet.pdf", "Prepare"),
     ("leadership-briefing", "prepare/jesus-journey-leadership-briefing-guide.pdf", "Prepare"),
     ("readiness-checklist", "prepare/jesus-journey-survey-readiness-checklist.pdf", "Prepare"),

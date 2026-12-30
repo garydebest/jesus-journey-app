@@ -70,3 +70,7 @@ You lead one survey for the whole church. Name a leader at each campus to share 
 - Each campus needs at least 30 responses for its own report.
 - Smaller campuses still count in the overall report.
 - Occasionally a second campus report is withheld so that a small campus’s results cannot be worked out.
+
+**If your church belongs to a movement**
+
+Run your survey as usual with your own church code. Do not give participants the movement code. Tell people that combined totals will also be included in the movement’s report, and that your church will not be named in the results. Close your survey by the cycle end date shown on your dashboard.

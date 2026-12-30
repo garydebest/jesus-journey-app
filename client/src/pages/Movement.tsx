@@ -8,6 +8,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { JJLogo, JJBrandLockup } from "@/lib/logo";
 import { requestWithRetry, responseError } from "@/lib/apiTransport";
+import { JOURNEY_RESOURCES } from "@/lib/journeyResources";
 import { friendlyError } from "@/lib/friendlyError";
 import { CHURCH_STATUS, CYCLE_STATUS, balanceRows, cycleDates, money, openInTab } from "@/lib/movementText";
 import { countryOptions, cycleEnd, longDate, type CycleView, type MovementFees, type MovementView } from "@shared/movements";
@@ -186,6 +187,7 @@ function Dashboard({ token, onSignedOut }: { token: string; onSignedOut: (messag
             <li>Their own report belongs to them. You will not receive it from us. If you provide the facilitator, that person must keep each church's results confidential, including from you.</li>
             <li>Churches will not be compared or named in the results.</li>
             <li>Once a church closes its survey, its totals cannot be removed from that cycle.</li></ul></div>
+          <a className="inline-block font-medium text-primary underline underline-offset-2" href={JOURNEY_RESOURCES.movementLeaderGuide.href} target="_blank" rel="noopener noreferrer">Movement Leader Guide (PDF)</a>
         </CardContent></Card>
       </main>
     </div>
