@@ -25,3 +25,7 @@ A strong response rate helps leaders listen more carefully to the church as a wh
 - Treating the survey as a test of loyalty.
 - Pressuring people to answer in a particular way.
 - Drawing conclusions before a sufficiently broad response has been received.
+
+**If your church has more than one campus**
+
+Check each campus as well as the overall total. If a campus is below 30 responses, ask its leader to give another personal invitation before the church closes the survey.

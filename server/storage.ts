@@ -189,6 +189,43 @@ export function ensureBootstrapped(): Promise<void> {
       )`);
       // Deny-by-default like the other public tables; the app connects as the table owner.
       await pool.query(`ALTER TABLE leader_reviews ENABLE ROW LEVEL SECURITY`);
+      // Multi-site churches (December 2026).
+      await ensureColumn("survey_waves", "multi_site", "multi_site BOOLEAN NOT NULL DEFAULT false");
+      await ensureColumn("responses", "campus_id", "campus_id TEXT");
+      await pool.query(`CREATE TABLE IF NOT EXISTS campuses (
+        id TEXT PRIMARY KEY,
+        church_id TEXT NOT NULL REFERENCES churches(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        leader_name TEXT,
+        leader_email TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`);
+      await pool.query(`CREATE TABLE IF NOT EXISTS wave_campuses (
+        id TEXT PRIMARY KEY,
+        wave_id TEXT NOT NULL REFERENCES survey_waves(id) ON DELETE CASCADE,
+        campus_id TEXT NOT NULL REFERENCES campuses(id),
+        name TEXT NOT NULL,
+        adults INTEGER NOT NULL,
+        join_code TEXT NOT NULL UNIQUE,
+        position INTEGER NOT NULL DEFAULT 0,
+        fee_cents INTEGER NOT NULL DEFAULT 0,
+        debrief_fee_cents INTEGER NOT NULL DEFAULT 0,
+        report_status TEXT,
+        respondent_count INTEGER,
+        report_pdf_path TEXT,
+        comments_report_pdf_path TEXT,
+        survey_review_pdf_path TEXT,
+        facilitator_pdf_path TEXT,
+        summary_json TEXT,
+        debrief_booked_at TEXT,
+        debrief_completed_at TIMESTAMPTZ,
+        refund_id TEXT,
+        refunded_cents INTEGER
+      )`);
+      await pool.query(`CREATE INDEX IF NOT EXISTS campuses_church_id_idx ON campuses (church_id)`);
+      await pool.query(`CREATE INDEX IF NOT EXISTS wave_campuses_wave_id_idx ON wave_campuses (wave_id)`);
+      await pool.query(`ALTER TABLE campuses ENABLE ROW LEVEL SECURITY`);
+      await pool.query(`ALTER TABLE wave_campuses ENABLE ROW LEVEL SECURITY`);
       await pool.query(`CREATE TABLE IF NOT EXISTS church_email_events (
         id TEXT PRIMARY KEY,
         church_id TEXT NOT NULL REFERENCES churches(id),
@@ -210,14 +247,15 @@ export function ensureBootstrapped(): Promise<void> {
   return bootstrapped;
 }
 
-// Five-character code not used as any survey's church or leader join code.
-async function uniqueWaveCode(): Promise<string> {
+// Five-character code not used as any survey's church, leader or campus join code.
+export async function uniqueWaveCode(): Promise<string> {
   let code = "";
   for (let attempts = 0; attempts < 10; attempts++) {
     code = genCode(5);
     const existing = await db.select({ id: surveyWaves.id }).from(surveyWaves)
       .where(sql`${surveyWaves.joinCode} = ${code} OR ${surveyWaves.leaderJoinCode} = ${code}`);
-    if (existing.length === 0) break;
+    const campus = await db.select({ id: schema.waveCampuses.id }).from(schema.waveCampuses).where(eq(schema.waveCampuses.joinCode, code));
+    if (existing.length === 0 && campus.length === 0) break;
   }
   return code;
 }
@@ -265,7 +303,7 @@ export interface IStorage {
   getWaveById(id: string): Promise<SurveyWave | undefined>;
   getWaveByJoinCode(code: string): Promise<SurveyWave | undefined>;
   // Church join code, or the Core Leaders code when that round is switched on.
-  resolveJoinCode(code: string): Promise<{ wave: SurveyWave; isCoreLeader: boolean } | undefined>;
+  resolveJoinCode(code: string): Promise<{ wave: SurveyWave; isCoreLeader: boolean; campus?: schema.WaveCampus } | undefined>;
   setWaveCoreLeaders(id: string, enabled: boolean): Promise<SurveyWave | undefined>;
   countLeaderResponsesByWave(waveId: string): Promise<number>;
   getLeaderReviewByWave(waveId: string): Promise<LeaderReviewRow | undefined>;
@@ -279,6 +317,7 @@ export interface IStorage {
   setWaveCheckoutSession(id: string, sessionId: string): Promise<SurveyWave | undefined>;
   getWaveByCheckoutSessionId(sessionId: string): Promise<SurveyWave | undefined>;
   markWavePaid(id: string, paymentIntentId: string | undefined): Promise<SurveyWave | undefined>;
+  listCampuses(churchId: string): Promise<{ id: string; name: string }[]>;
   deleteUnpaidWave(id: string): Promise<void>;
   setWaveDates(id: string, opensAt: string | null, closesAt: string | null): Promise<SurveyWave | undefined>;
   saveChurchPlan(churchId: string, plan: SurveyPlan): Promise<void>;
@@ -450,6 +489,10 @@ export class DatabaseStorage implements IStorage {
       .where(and(eq(surveyWaves.id, id), eq(surveyWaves.paymentStatus, "unpaid"), eq(surveyWaves.status, "pending_payment")))
       .returning();
     return rows[0] ?? this.getWaveById(id);
+  }
+
+  async listCampuses(churchId: string): Promise<{ id: string; name: string }[]> {
+    return db.select({ id: schema.campuses.id, name: schema.campuses.name }).from(schema.campuses).where(eq(schema.campuses.churchId, churchId)).orderBy(schema.campuses.name);
   }
 
   async deleteUnpaidWave(id: string): Promise<void> {
@@ -677,10 +720,16 @@ export class DatabaseStorage implements IStorage {
     return rows[0];
   }
 
-  async resolveJoinCode(code: string): Promise<{ wave: SurveyWave; isCoreLeader: boolean } | undefined> {
+  async resolveJoinCode(code: string): Promise<{ wave: SurveyWave; isCoreLeader: boolean; campus?: schema.WaveCampus } | undefined> {
     const upper = code.trim().toUpperCase();
     const church = await this.getWaveByJoinCode(upper);
-    if (church) return { wave: church, isCoreLeader: false };
+    // A multi-site survey is only ever joined with a campus code.
+    if (church) return church.multiSite ? undefined : { wave: church, isCoreLeader: false };
+    const [campus] = await db.select().from(schema.waveCampuses).where(eq(schema.waveCampuses.joinCode, upper));
+    if (campus) {
+      const campusWave = await this.getWaveById(campus.waveId);
+      return campusWave ? { wave: campusWave, isCoreLeader: false, campus } : undefined;
+    }
     const rows = await db.select().from(surveyWaves).where(eq(surveyWaves.leaderJoinCode, upper));
     const wave = rows[0];
     if (!wave || !wave.coreLeadersEnabled) return undefined;

@@ -22,3 +22,7 @@ The survey report is a starting point for prayerful conversation, not a final ve
 - What do we need to understand better before acting?
 - What voices or experiences may need further listening?
 - What one or two questions seem most important for our church’s next season?
+
+**If your church has more than one campus**
+
+Begin with the overall report, then read the campus reports. Look for what campuses share and what is distinctive. Do not rank them. Senior leaders should decide together what will be shared with each campus.

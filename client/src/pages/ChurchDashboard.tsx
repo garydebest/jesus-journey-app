@@ -12,6 +12,7 @@ import { useChurchAuth } from "@/lib/churchAuth";
 import { churchApiRequest } from "@/lib/churchAuth";
 import type { WaveAggregateSummary } from "@shared/aggregate";
 import { WaveReportView } from "@/components/WaveReportView";
+import { CampusFields, CampusLeaderPanel, campusAdults, newCampus, type CampusDraft } from "@/components/dashboard/Campuses";
 import { PanelYourSurveys, type WaveWithMeta } from "@/components/dashboard/PanelYourSurveys";
 import { PanelPrepare } from "@/components/dashboard/PanelPrepare";
 import { PanelCollect } from "@/components/dashboard/PanelCollect";
@@ -43,6 +44,10 @@ export function ChurchDashboard() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [multiSite, setMultiSite] = useState(false);
+  const [campusList, setCampusList] = useState<CampusDraft[]>([newCampus(), newCampus()]);
+  const [campusFees, setCampusFees] = useState<{ campus: number; debrief: number } | null>(null);
+  const isCampusLeader = !!viewer?.campusId;
   const [createOpen, setCreateOpen] = useState(false);
   const [reportWave, setReportWave] = useState<WaveWithMeta | null>(null);
   const [reportSummary, setReportSummary] = useState<WaveAggregateSummary | null>(null);
@@ -109,7 +114,7 @@ export function ChurchDashboard() {
   useEffect(() => {
     churchApiRequest(token, "GET", "/api/pricing")
       .then((res) => res.json())
-      .then((json) => setPricingTiers(json.tiers ?? []))
+      .then((json) => { setPricingTiers(json.tiers ?? []); setCampusFees(json.campusFees ?? null); })
       .catch(() => {});
   }, [token]);
 
@@ -138,7 +143,7 @@ export function ChurchDashboard() {
         .then((res) => res.json())
         .then((json) => {
           if (json.wave?.paymentStatus === "paid") {
-            setCheckoutBanner({ kind: "success", message: "Payment received. Your next step is to book your required Survey Orientation. Your participant code activates after the orientation is complete." });
+            setCheckoutBanner({ kind: "success", message: "Payment received. Your next step is to book your required Survey Orientation. Your participant codes activate after the orientation is complete." });
           } else {
             setCheckoutBanner({ kind: "pending", message: "We're still confirming your payment with Stripe. Refresh shortly if the survey does not show as paid and awaiting confirmation." });
           }
@@ -152,11 +157,12 @@ export function ChurchDashboard() {
 
   async function handleCreateWave(e: React.FormEvent) {
     e.preventDefault();
-    if (!minSample || Number(minSample) < 16) {
+    const adults = multiSite ? campusAdults(campusList) : Number(minSample);
+    if (!adults || adults < 16) {
       setError("Please enter your total number of adults, 16 or more, before continuing.");
       return;
     }
-    const n = Number(minSample);
+    const n = adults;
     const tier = pricingTiers.find((x) => n >= x.min && (x.max === null || n <= x.max));
     // Every capped tier asks the church to confirm its respondent limit first.
     // The top tier has no maximum, so it goes straight to checkout.
@@ -175,13 +181,16 @@ export function ChurchDashboard() {
     try {
       const res = await churchApiRequest(token, "POST", "/api/waves", {
         label,
-        minSampleSize: Number(minSample) || 16,
+        minSampleSize: multiSite ? campusAdults(campusList) : Number(minSample) || 16,
+        campuses: multiSite ? campusList.map((c) => ({ ...c, adults: Number(c.adults) })) : undefined,
         opensAt: opensAt || undefined,
         closesAt: closesAt || undefined,
       });
       const json = await res.json();
       setLabel("");
       setMinSample("16");
+      setMultiSite(false);
+      setCampusList([newCampus(), newCampus()]);
       setOpensAt("");
       setClosesAt("");
       setCreateOpen(false);
@@ -302,7 +311,7 @@ export function ChurchDashboard() {
               <div className="text-xs text-muted-foreground">{church.primaryContactEmail}</div>
             </div>
             <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-              <DialogContent>
+              <DialogContent className="max-h-[90vh] overflow-y-auto">
                 <DialogHeader>
                   <DialogTitle>Purchase a new survey</DialogTitle>
                 </DialogHeader>
@@ -312,7 +321,19 @@ export function ChurchDashboard() {
                     <Label htmlFor="wave-label">Label</Label>
                     <Input id="wave-label" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Fall 2026 Survey" required data-testid="input-wave-label" />
                   </div>
-                  <div className="space-y-1.5">
+                  <label className="flex items-start gap-2 text-sm cursor-pointer">
+                    <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[hsl(var(--primary))]" checked={multiSite} onChange={(e) => setMultiSite(e.target.checked)} data-testid="checkbox-multi-site" />
+                    <span>Our church has two or more campuses<span className="block text-xs text-muted-foreground">One survey for the whole church, with a separate code and report for each campus.</span></span>
+                  </label>
+                  {multiSite && <>
+                    <CampusFields list={campusList} onChange={setCampusList} debriefPrice={campusFees && pricingTiers[0] ? formatPrice(campusFees.debrief, pricingTiers[0].currency) : "priced below"} />
+                    <p className="text-xs text-muted-foreground">
+                      For each campus, a good estimate is its average attendance aged 16+, plus 50%. You'll need responses from at least half
+                      of your combined adults to close the survey. A campus needs at least 30 responses for its own report; if it falls short,
+                      its campus fees are refunded and its answers still count in the overall report.
+                    </p>
+                  </>}
+                  {!multiSite && <div className="space-y-1.5">
                     <Label htmlFor="min-sample">What is your total number of adults (16+)?</Label>
                     <Input id="min-sample" type="number" min={16} value={minSample} onChange={(e) => setMinSample(e.target.value)} data-testid="input-min-sample" />
                     <p className="text-xs text-muted-foreground">
@@ -320,12 +341,21 @@ export function ChurchDashboard() {
                       attendance aged 16+, plus 50%. This sets your price, and you'll need responses from at least half
                       this number before you can close the survey and generate reports.
                     </p>
-                  </div>
+                  </div>}
                   <div className="space-y-1.5" data-testid="standard-plan-price">
-                    <Label>Standard Plan price</Label>
+                    <Label>{multiSite ? "Your price" : "Standard Plan price"}</Label>
                     {(() => {
-                      const n = Number(minSample);
+                      const n = multiSite ? campusAdults(campusList) : Number(minSample);
                       const t = n >= 16 ? pricingTiers.find((x) => n >= x.min && (x.max === null || n <= x.max)) : undefined;
+                      if (t && multiSite && campusFees) {
+                        const debriefs = campusList.filter((c) => c.debrief).length;
+                        const lines: [string, number][] = [[`Standard Plan, ${n.toLocaleString()} combined adults`, t.price], [`${campusList.length} campus reports`, campusList.length * campusFees.campus],
+                          ...(debriefs ? [[`${debriefs} campus ${debriefs === 1 ? "debrief" : "debriefs"}`, debriefs * campusFees.debrief] as [string, number]] : [])];
+                        return <div className="rounded-md border border-border p-3 text-sm space-y-1" data-testid="multi-site-price">
+                          {lines.map(([name, amount]) => <div key={name} className="flex justify-between gap-3"><span>{name}</span><span className="tabular-nums">{formatPrice(amount, t.currency)}</span></div>)}
+                          <div className="flex justify-between gap-3 border-t pt-1 font-semibold"><span>Total <span className="font-normal text-muted-foreground">+ applicable tax</span></span><span className="tabular-nums" data-testid="text-multi-site-total">{formatPrice(lines.reduce((s, [, a]) => s + a, 0), t.currency)}</span></div>
+                        </div>;
+                      }
                       return t
                         ? <div className="flex items-center justify-between gap-3 rounded-md border border-border p-3">
                             <div className="text-sm font-medium" data-testid="text-price-range">{t.label}</div>
@@ -380,12 +410,12 @@ export function ChurchDashboard() {
               <span className="hidden md:inline text-xs text-muted-foreground text-right leading-tight" data-testid="text-signed-in-as">
                 Signed in as {viewer.name}
                 <br />
-                {viewer.role === "holder" ? "Account holder" : "Team member"}
+                {viewer.role === "holder" ? "Account holder" : isCampusLeader ? "Campus leader" : "Team member"}
               </span>
             )}
-            <Button variant="ghost" size="sm" disabled={church.isDemo} onClick={() => setLocation("/settings")} data-testid="button-settings">
+            {!isCampusLeader && <Button variant="ghost" size="sm" disabled={church.isDemo} onClick={() => setLocation("/settings")} data-testid="button-settings">
               Settings
-            </Button>
+            </Button>}
             {church.isDemo ? (
               <Button variant="outline" size="sm" asChild>
                 <a href="https://www.jesusjourney.life/#for-churches" data-testid="button-exit-demo">Exit demo</a>
@@ -438,7 +468,9 @@ export function ChurchDashboard() {
             </AlertDescription>
           </Alert>
         )}
-        <Tabs value={activeTab} onValueChange={setActiveTab}>
+        {isCampusLeader ? <CampusLeaderPanel token={token} waves={waves} loading={loading} loadError={loadError} onRetry={loadWaves}
+          onViewReport={handleViewReport} onDownloadReport={handleDownloadFullReport} downloadError={downloadError} />
+        : <Tabs value={activeTab} onValueChange={setActiveTab}>
           <TabsList className="h-auto w-full flex-wrap justify-start gap-1 bg-transparent p-0 border-b rounded-none">
             {TABS.map((t) => (
               <TabsTrigger
@@ -499,7 +531,7 @@ export function ChurchDashboard() {
           <TabsContent value="interpret" className="pt-6"><PanelInterpret latestReport={latestClosed} isDemo={!!church.isDemo} /></TabsContent>
           <TabsContent value="act" className="pt-6"><PanelAct latestReport={latestClosed} isDemo={!!church.isDemo} token={token} /></TabsContent>
           <TabsContent value="resources" className="pt-6"><PanelResources /></TabsContent>
-        </Tabs>
+        </Tabs>}
       </main>
 
       <footer className="border-t border-border py-6">

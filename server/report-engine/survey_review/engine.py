@@ -67,6 +67,7 @@ def from_report_rows(report_rows):
         r["full_form"] = answered == len(CODES)
         # Core Leaders Review (Nov 2026): responses that came in through the leader code.
         r["leader"] = src.get("core_leader") is True
+        r["campus"] = src.get("campus_id")
         out.append(r)
     return out
 

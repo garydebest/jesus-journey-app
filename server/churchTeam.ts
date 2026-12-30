@@ -9,11 +9,14 @@
 // Team members can do everything in the dashboard except manage the team and
 // change the account holder's contact email. Invites and member password
 // resets are one-use links; only a SHA-256 hash of each token is stored.
+// A campus leader (multi-site churches) is a team member tied to one campus:
+// requireChurchAuth limits them to that campus's results and the overall report.
 // Every sign-in email is unique across account holders and team members.
 // ---------------------------------------------------------------------------
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
+import { MAX_LEADERS_PER_CAMPUS } from "@shared/multiSite";
 import { pool, storage } from "./storage";
 import { sendEmailDetailed } from "./mailer";
 import { appBaseUrl, SUPPORT_EMAIL } from "./journeyConfig";
@@ -35,6 +38,8 @@ export interface TeamMember {
   invitedBy: string | null;
   joinedAt: Date | null;
   lastSignInAt: Date | null;
+  /** Permanent campus id for a campus leader; null sees the whole church. */
+  campusId: string | null;
 }
 
 export class TeamError extends Error {
@@ -61,6 +66,7 @@ export function ensureTeamTables(): Promise<void> {
         joined_at TIMESTAMPTZ,
         last_sign_in_at TIMESTAMPTZ
       )`);
+      await pool.query(`ALTER TABLE church_members ADD COLUMN IF NOT EXISTS campus_id TEXT`);
       await pool.query(`CREATE INDEX IF NOT EXISTS church_members_church_idx ON church_members (church_id)`);
       await pool.query(`CREATE TABLE IF NOT EXISTS church_member_tokens (
         id TEXT PRIMARY KEY,
@@ -87,6 +93,7 @@ function rowToMember(r: any): TeamMember {
   return {
     id: r.id, churchId: r.church_id, name: r.name, email: r.email, passwordHash: r.password_hash,
     invitedAt: r.invited_at, invitedBy: r.invited_by, joinedAt: r.joined_at, lastSignInAt: r.last_sign_in_at,
+    campusId: r.campus_id ?? null,
   };
 }
 
@@ -120,7 +127,7 @@ export function publicMember(m: TeamMember) {
   return {
     id: m.id, name: m.name, email: m.email,
     status: m.passwordHash ? "active" as const : "invited" as const,
-    invitedAt: m.invitedAt, joinedAt: m.joinedAt, lastSignInAt: m.lastSignInAt,
+    invitedAt: m.invitedAt, joinedAt: m.joinedAt, lastSignInAt: m.lastSignInAt, campusId: m.campusId,
   };
 }
 
@@ -146,11 +153,15 @@ export async function sendInvite(member: TeamMember, church: Church, inviterName
   const link = `${appBaseUrl()}/#/church/join/${token}`;
   const first = member.name.trim().split(/\s+/)[0] || "there";
   const holder = church.primaryContactName;
+  const { rows: campusRows } = member.campusId ? await pool.query(`SELECT name FROM campuses WHERE id = $1`, [member.campusId]) : { rows: [] };
+  const access = campusRows[0]
+    ? `so you can see the results for the ${campusRows[0].name} campus, along with the overall church report, when they are ready.`
+    : "so you can see the church dashboard: survey progress, preparation resources, and reports when they are ready.";
   const subject = `${inviterName} added you to ${church.name} on Jesus Journey`;
   const text = [
     `Hello ${first},`,
     "",
-    `${inviterName} has added you to the ${church.name} account on the Jesus Journey Survey, so you can see the church dashboard: survey progress, preparation resources, and reports when they are ready.`,
+    `${inviterName} has added you to the ${church.name} account on the Jesus Journey Survey, ${access}`,
     "",
     "1. Open this link and choose your password (it works once and expires in 7 days):",
     link,
@@ -166,7 +177,7 @@ export async function sendInvite(member: TeamMember, church: Church, inviterName
     "Jesus Journey",
   ].join("\n");
   const html = `<p>Hello ${escapeHtml(first)},</p>
-<p>${escapeHtml(inviterName)} has added you to the <strong>${escapeHtml(church.name)}</strong> account on the Jesus Journey Survey, so you can see the church dashboard: survey progress, preparation resources, and reports when they are ready.</p>
+<p>${escapeHtml(inviterName)} has added you to the <strong>${escapeHtml(church.name)}</strong> account on the Jesus Journey Survey, ${escapeHtml(access)}</p>
 <p><strong>1. Choose your password</strong></p>
 <p><a href="${link}" style="display:inline-block;background:#2f6f68;color:#ffffff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600">Choose your password</a></p>
 <p style="color:#555;font-size:14px">This link works once and expires in 7 days.</p>
@@ -180,7 +191,7 @@ export async function sendInvite(member: TeamMember, church: Church, inviterName
   return { status: result.status };
 }
 
-export async function addMember(church: Church, input: { name: string; email: string }, invitedBy: string): Promise<TeamMember> {
+export async function addMember(church: Church, input: { name: string; email: string; campusId?: string | null }, invitedBy: string): Promise<TeamMember> {
   await ensureTeamTables();
   const name = input.name.trim();
   const email = normalizeEmail(input.email);
@@ -189,14 +200,19 @@ export async function addMember(church: Church, input: { name: string; email: st
   if (email === normalizeEmail(church.primaryContactEmail)) throw new TeamError("That is the account holder's email. They already have access.");
   const existing = await listMembers(church.id);
   if (existing.some((m) => m.email === email)) throw new TeamError("That person is already on your team. Use Resend invite if they need a new link.");
-  if (existing.length >= MAX_TEAM_MEMBERS) throw new TeamError(`A church can have up to ${MAX_TEAM_MEMBERS} team members besides the account holder. Remove someone first.`);
+  const campusId = input.campusId || null;
+  if (campusId) {
+    const { rows } = await pool.query(`SELECT 1 FROM campuses WHERE id = $1 AND church_id = $2`, [campusId, church.id]);
+    if (!rows.length) throw new TeamError("Choose one of your church's campuses.");
+    if (existing.filter((m) => m.campusId === campusId).length >= MAX_LEADERS_PER_CAMPUS) throw new TeamError(`A campus can have up to ${MAX_LEADERS_PER_CAMPUS} campus leaders. Remove one first.`);
+  } else if (existing.filter((m) => !m.campusId).length >= MAX_TEAM_MEMBERS) throw new TeamError(`A church can have up to ${MAX_TEAM_MEMBERS} team members besides the account holder. Remove someone first.`);
   if (await emailInUse(email)) {
     throw new TeamError("That email already signs in to a Jesus Journey account. If it is a separate account they created by mistake, contact support@jesusjourney.life and we'll sort it out.", 409);
   }
   const id = randomUUID();
   const { rows } = await pool.query(
-    `INSERT INTO church_members (id, church_id, name, email, invited_by) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-    [id, church.id, name, email, invitedBy],
+    `INSERT INTO church_members (id, church_id, name, email, invited_by, campus_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+    [id, church.id, name, email, invitedBy, campusId],
   );
   return rowToMember(rows[0]);
 }

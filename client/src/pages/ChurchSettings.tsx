@@ -78,8 +78,8 @@ function ChangePasswordCard({ token, isDemo }: { token: string; isDemo: boolean 
 }
 
 
-interface TeamMemberRow { id: string; name: string; email: string; status: "active" | "invited"; invitedAt: string; joinedAt: string | null; lastSignInAt: string | null }
-interface TeamInfo { holder: { name: string; email: string }; members: TeamMemberRow[]; maxMembers: number; viewer: { role: "holder" | "member"; id?: string } }
+interface TeamMemberRow { id: string; name: string; email: string; status: "active" | "invited"; invitedAt: string; joinedAt: string | null; lastSignInAt: string | null; campusId?: string | null }
+interface TeamInfo { holder: { name: string; email: string }; members: TeamMemberRow[]; campuses?: { id: string; name: string }[]; maxMembers: number; viewer: { role: "holder" | "member"; id?: string } }
 
 const shortDate = (iso: string | null) => iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
 
@@ -98,6 +98,8 @@ function TeamCard({ token, isDemo, hasCoordinator, onCoordinatorChanged }: { tok
   useEffect(() => { void load(); }, [token]);
   useEffect(() => { setMakeCoordinator(!hasCoordinator); }, [hasCoordinator]);
 
+  const [campusId, setCampusId] = useState("");
+  const campusName = (id?: string | null) => info?.campuses?.find((c) => c.id === id)?.name;
   const isHolder = info?.viewer.role === "holder";
   const full = !!info && info.members.length >= info.maxMembers;
 
@@ -105,7 +107,7 @@ function TeamCard({ token, isDemo, hasCoordinator, onCoordinatorChanged }: { tok
     e.preventDefault();
     setError(null); setNotice(null); setBusy(true);
     try {
-      const res = await churchApiRequest(token, "POST", "/api/churches/team", { name, email, makeCoordinator });
+      const res = await churchApiRequest(token, "POST", "/api/churches/team", { name, email, makeCoordinator: makeCoordinator && !campusId, campusId: campusId || undefined });
       const json = await res.json();
       setNotice(json.emailStatus === "sent"
         ? `Invite sent to ${email}. ${name.split(" ")[0] || "They"} will choose their own password from the email, then sign in with that address.`
@@ -163,7 +165,7 @@ function TeamCard({ token, isDemo, hasCoordinator, onCoordinatorChanged }: { tok
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <span className={`text-xs rounded-full px-2 py-0.5 ${m.status === "active" ? "bg-muted" : "bg-amber-100 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"}`}>{m.status === "active" ? "Team member" : "Invite sent"}</span>
+                    <span className={`text-xs rounded-full px-2 py-0.5 ${m.status === "active" ? "bg-muted" : "bg-amber-100 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"}`}>{m.status !== "active" ? "Invite sent" : m.campusId ? "Campus leader" : "Team member"}{campusName(m.campusId) ? ` · ${campusName(m.campusId)}` : ""}</span>
                     {isHolder && m.status === "invited" && <Button type="button" variant="outline" size="sm" disabled={busy || isDemo} onClick={() => resend(m)} data-testid={`button-resend-${m.email}`}>Resend invite</Button>}
                     {isHolder && (confirmRemove === m.id
                       ? <><Button type="button" variant="destructive" size="sm" disabled={busy} onClick={() => remove(m)} data-testid={`button-confirm-remove-${m.email}`}>Remove</Button><Button type="button" variant="ghost" size="sm" onClick={() => setConfirmRemove(null)}>Cancel</Button></>
@@ -173,7 +175,7 @@ function TeamCard({ token, isDemo, hasCoordinator, onCoordinatorChanged }: { tok
               ))}
             </ul>
 
-            {isHolder ? (full ? (
+            {isHolder ? (full && !info.campuses?.length ? (
               <p className="text-sm text-muted-foreground">Your team is full ({info.maxMembers} people plus you). Remove someone to add another person.</p>
             ) : (
               <form onSubmit={add} className="space-y-3 rounded-lg border p-4" data-testid="form-add-team">
@@ -188,10 +190,18 @@ function TeamCard({ token, isDemo, hasCoordinator, onCoordinatorChanged }: { tok
                     <Input id="team-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required disabled={isDemo} data-testid="input-team-email" />
                   </div>
                 </div>
-                <label className="flex items-start gap-3 text-sm cursor-pointer">
+                {!!info.campuses?.length && <div className="space-y-1.5">
+                  <Label htmlFor="team-campus">What should they see?</Label>
+                  <select id="team-campus" className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm" value={campusId} onChange={(e) => setCampusId(e.target.value)} data-testid="select-team-campus">
+                    <option value="">The whole church (all campuses and settings)</option>
+                    {info.campuses.map((c) => <option key={c.id} value={c.id}>{c.name} only, plus the overall report</option>)}
+                  </select>
+                  <p className="text-xs text-muted-foreground">Campus leaders don't count toward your {info.maxMembers} team members. Each campus can have two.</p>
+                </div>}
+                {!campusId && <label className="flex items-start gap-3 text-sm cursor-pointer">
                   <input type="checkbox" className="mt-1 h-4 w-4 accent-[hsl(var(--primary))]" checked={makeCoordinator} onChange={(e) => setMakeCoordinator(e.target.checked)} disabled={isDemo} data-testid="checkbox-team-coordinator" />
                   <span>Also make them the Survey Coordinator (they'll receive the preparation and progress emails)</span>
-                </label>
+                </label>}
                 <p className="text-xs text-muted-foreground">They'll get an email from Jesus Journey with a link to choose their own password. The link lasts 7 days, and you can resend it.</p>
                 <Button type="submit" disabled={busy || isDemo} data-testid="button-add-team">{busy ? "Sending..." : "Send invite"}</Button>
               </form>
@@ -250,7 +260,10 @@ export function ChurchSettings() {
     }
   }, [church]);
 
-  if (!token || !church) return null;
+  // Campus leaders have no church settings; their password form is on the dashboard.
+  useEffect(() => { if (viewer?.campusId) setLocation("/dashboard"); }, [viewer?.campusId, setLocation]);
+
+  if (!token || !church || viewer?.campusId) return null;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();

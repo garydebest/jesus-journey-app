@@ -19,7 +19,7 @@ const moduleDir = resolveModuleDir(
 );
 const REPORT_ENGINE_DIR = path.resolve(moduleDir, "report-engine");
 
-export interface SurveyReviewParams { waveId: string; churchName: string; rows: ResponseRow[]; leadersComparison?: boolean }
+export interface SurveyReviewParams { waveId: string; churchName: string; rows: ResponseRow[]; leadersComparison?: boolean; campusProfiles?: { id: string; name: string }[] }
 export interface SurveyReviewResult {
   ok: boolean;
   surveyReviewKey?: string;
@@ -70,11 +70,13 @@ async function renderPair(script: string, payload: Record<string, unknown>, wave
   }
 }
 
-export async function generateSurveyReviewPdfs({ waveId, churchName, rows, leadersComparison }: SurveyReviewParams): Promise<SurveyReviewResult> {
+export async function generateSurveyReviewPdfs({ waveId, churchName, rows, leadersComparison, campusProfiles }: SurveyReviewParams): Promise<SurveyReviewResult> {
   return renderPair("generate_survey_review.py", {
     // Every church receives the 38-page full report, so page references always apply.
     full_report_layout: true,
     leaders_comparison: leadersComparison === true,
+    // Multi-site churches: the campuses that have their own report.
+    campuses: campusProfiles ?? [],
   }, waveId, rows, { church: `${waveId}-survey-review.pdf`, facilitator: `${waveId}-facilitator.pdf` }, churchName);
 }
 

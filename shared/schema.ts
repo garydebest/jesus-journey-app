@@ -119,6 +119,9 @@ export const surveyWaves = pgTable("survey_waves", {
   // limit; 0 = no limit; a positive number = that many responses. Can change
   // at any time before closing; checked live on every join and save.
   responseLimitOverride: integer("response_limit_override"),
+  // Multi-site church (December 2026): participants use a campus code from
+  // wave_campuses, and this survey's own joinCode never accepts answers.
+  multiSite: boolean("multi_site").notNull().default(false),
   // Core Leaders Review (November 2026). Owner switches it on per survey; the
   // survey then gets a second join code for core leaders, whose responses can be
   // reviewed on their own before the whole church is invited. The leaders'
@@ -232,6 +235,7 @@ export const responses = pgTable("responses", {
   raceEthnicity: text("race_ethnicity"), // new: JSON stable-ID array; legacy: single display label
   commentText: text("comment_text"), // church mode only, never shown per-respondent
   isCoreLeader: boolean("is_core_leader").notNull().default(false), // came in through the leader code; purged with the row at close
+  campusId: text("campus_id"), // wave_campuses.id for a multi-site survey; purged with the row at close
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(sql`now()`),
 }, (t) => [index("responses_wave_id_idx").on(t.waveId)]);
 
@@ -322,6 +326,46 @@ export const leaderReviews = pgTable("leader_reviews", {
   generatedAt: timestamp("generated_at", { withTimezone: true }).notNull().default(sql`now()`),
 }, (t) => [index("leader_reviews_church_id_idx").on(t.churchId)]);
 export type LeaderReviewRow = typeof leaderReviews.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// Multi-site churches (December 2026). `campuses` is a campus's permanent
+// identity, reused by later surveys; `wave_campuses` is that campus's part in
+// one survey: its code, fees and, after closing, its own saved reports.
+// ---------------------------------------------------------------------------
+export const campuses = pgTable("campuses", {
+  id: text("id").primaryKey(),
+  churchId: text("church_id").notNull().references(() => churches.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  leaderName: text("leader_name"),
+  leaderEmail: text("leader_email"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().default(sql`now()`),
+}, (t) => [index("campuses_church_id_idx").on(t.churchId)]);
+export type Campus = typeof campuses.$inferSelect;
+
+export const waveCampuses = pgTable("wave_campuses", {
+  id: text("id").primaryKey(),
+  waveId: text("wave_id").notNull().references(() => surveyWaves.id, { onDelete: "cascade" }),
+  campusId: text("campus_id").notNull().references(() => campuses.id),
+  name: text("name").notNull(), // the campus's name for this survey
+  adults: integer("adults").notNull(),
+  joinCode: text("join_code").notNull().unique(),
+  position: integer("position").notNull().default(0),
+  feeCents: integer("fee_cents").notNull().default(0),
+  debriefFeeCents: integer("debrief_fee_cents").notNull().default(0), // 0 = no campus debrief bought
+  // Set when the survey closes: reported, below_minimum or withheld.
+  reportStatus: text("report_status"),
+  respondentCount: integer("respondent_count"),
+  reportPdfPath: text("report_pdf_path"),
+  commentsReportPdfPath: text("comments_report_pdf_path"),
+  surveyReviewPdfPath: text("survey_review_pdf_path"),
+  facilitatorPdfPath: text("facilitator_pdf_path"),
+  summaryJson: text("summary_json"),
+  debriefBookedAt: text("debrief_booked_at"), // YYYY-MM-DD
+  debriefCompletedAt: timestamp("debrief_completed_at", { withTimezone: true }),
+  refundId: text("refund_id"), // Stripe refund, or "pending" while one is being made
+  refundedCents: integer("refunded_cents"), // includes tax
+}, (t) => [index("wave_campuses_wave_id_idx").on(t.waveId)]);
+export type WaveCampus = typeof waveCampuses.$inferSelect;
 
 // ---------------------------------------------------------------------------
 // Legacy snapshots — historical pre-2026 survey results (e.g. the 2017 SJI

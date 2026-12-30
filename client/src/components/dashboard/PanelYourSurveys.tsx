@@ -10,11 +10,13 @@ import { SurveyPlanner, readableError } from "./SurveyPlanner";
 import { defaultClosesAt } from "@shared/timeline";
 import { BREAKDOWN_TOPICS, type ResponseBreakdown, type SurveyPlan } from "@shared/surveyAccess";
 import { safeDemographicCounts, DEMOGRAPHIC_MIN_N } from "@shared/demographicPolicy";
+import { CampusProgress, CampusReports, type CampusMeta } from "./Campuses";
 import { NextStepPanel, deriveJourneyState } from "@/components/journey/NextStepPanel";
 
 export interface WaveWithMeta {
   id: string; label: string; joinCode: string | null; leaderJoinCode?: string | null; status: string; paymentStatus?: string;
   minSampleSize: number; opensAt: string | null; closesAt: string | null; closedAt?: string | null;
+  createdAt?: string; multiSite?: boolean; campuses?: CampusMeta[];
   responseCount?: number;
   /** Most respondents the purchased tier accepts; null/undefined = no limit. */
   responseLimit?: number | null;
@@ -67,6 +69,7 @@ export function PanelYourSurveys(props: Props) {
   const [demoMode, setDemoMode] = useState("live");
   const [demoDates, setDemoDates] = useState<SurveyPlan>({ opensAt: today(), closesAt: defaultClosesAt(today()), minSampleSize: DEMO_ADULTS, overrides: {} });
   const [breakdown, setBreakdown] = useState<ResponseBreakdown | null>(null);
+  const [campusCounts, setCampusCounts] = useState<Record<string, number> | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [closeOpen, setCloseOpen] = useState(false);
   const [showGroups, setShowGroups] = useState(false);
@@ -88,17 +91,21 @@ export function PanelYourSurveys(props: Props) {
   const count = isDemo ? demoCount : (breakdown?.total ?? current?.responseCount ?? 0);
   const total = current?.minSampleSize ?? 0;
   const target = Math.ceil(total / 2);
+  const campuses = current?.campuses?.map((c) => ({ ...c, count: campusCounts?.[c.id] ?? c.count }));
   const reached = !!current && active && count >= target;
 
   async function refreshCounts() {
     if (!current || isDemo) return;
     setRefreshing(true); setLocalError(null);
-    try { setBreakdown(await (await churchApiRequest(token, "GET", `/api/waves/${current.id}/participation`)).json()); }
+    try {
+      const data = await (await churchApiRequest(token, "GET", `/api/waves/${current.id}/participation`)).json();
+      setBreakdown(data); setCampusCounts(data.campusCounts ?? null);
+    }
     catch (err) { setLocalError(readableError(err)); }
     finally { setRefreshing(false); }
   }
   useEffect(() => {
-    setBreakdown(null);
+    setBreakdown(null); setCampusCounts(null);
     if (!current || isDemo) return;
     refreshCounts();
     const timer = setInterval(refreshCounts, 30000);
@@ -158,6 +165,7 @@ export function PanelYourSurveys(props: Props) {
       {loading ? <p role="status">Loading your surveys…</p> : latestReport ? <Card><CardContent className="pt-5 space-y-3">
         <div className="flex flex-wrap justify-between gap-2"><div><p className="text-xs uppercase tracking-wide text-muted-foreground">Latest completed survey</p><h2 className="mt-1 font-semibold">{latestReport.label}</h2></div><Badge variant="secondary">{isDemo ? "Sample report" : "Available anytime"}</Badge></div>
         {reportButtons(latestReport)}
+        {!!latestReport.campuses?.length && <CampusReports token={token} waveId={latestReport.id} campuses={latestReport.campuses} />}
       </CardContent></Card> : !props.loadError && <p className="rounded-lg border p-4 text-sm text-muted-foreground">Your reports will appear here after your first survey is completed.</p>}
     </section>
 
@@ -187,12 +195,12 @@ export function PanelYourSurveys(props: Props) {
           <div className="border-t pt-4 space-y-2"><h3 className="text-sm font-semibold">Reports for your next survey</h3><div className="flex flex-wrap gap-2"><Button size="sm" disabled>Report summary</Button><Button size="sm" variant="outline" disabled>Church Report (PDF)</Button><Button size="sm" variant="outline" disabled>Comments Report (PDF)</Button><Button size="sm" variant="outline" disabled>Comments Wordcloud (PDF)</Button></div><p className="text-xs text-muted-foreground">A purchase and confirmed start date are required for a new survey. Existing reports below remain available.</p></div>
         </div>}
         {current && <div className="border-t pt-5 space-y-5">
-          <div className="rounded-lg bg-muted/30 p-4 flex flex-wrap justify-between items-center gap-3">
+          {campuses?.length ? <CampusProgress token={token} waveId={current.id} campuses={campuses} active={active} locked={count > 0} onChanged={onDatesChanged} /> : <div className="rounded-lg bg-muted/30 p-4 flex flex-wrap justify-between items-center gap-3">
             <div><p className="text-xs uppercase tracking-wide text-muted-foreground">{active ? "This survey's join code" : "Reserved survey code · not active yet"}</p><p className="font-mono text-xl tracking-widest mt-1">{current.joinCode}</p></div>
             <Button variant="outline" disabled={!active || isDemo} onClick={async () => {
               try { await navigator.clipboard.writeText(current.joinCode ?? ""); setCopied(true); } catch { setLocalError("Copy the code shown here manually."); }
             }}>{copied ? "Copied" : "Copy code"}</Button>
-          </div>
+          </div>}
           {current.leaderJoinCode && <div className="rounded-lg border border-dashed p-4 flex flex-wrap justify-between items-center gap-3" data-testid="leader-code-panel">
             <div><p className="text-xs uppercase tracking-wide text-muted-foreground">Core leaders' code</p><p className="font-mono text-xl tracking-widest mt-1" data-testid="text-church-leader-code">{current.leaderJoinCode}</p>
               <p className="mt-1 text-xs text-muted-foreground max-w-md">Give this code only to your core leaders. Their answers count toward this survey and are also gathered into a separate Core Leaders Review.</p></div>
@@ -245,10 +253,13 @@ export function PanelYourSurveys(props: Props) {
       {earlierSurveys.map((wave) => <Card key={wave.id} data-testid={`card-history-${wave.id}`}><CardContent className="pt-5 space-y-3">
         <div className="flex flex-wrap justify-between gap-2"><div><h3 className="font-semibold">{wave.label}</h3><p className="text-xs text-muted-foreground mt-1">Closed {displayDate(wave.closedAt)} · {wave.snapshot?.respondentCount ?? 0} responses</p></div><Badge variant="secondary">Completed</Badge></div>
         {reportButtons(wave)}
+        {!!wave.campuses?.length && <CampusReports token={token} waveId={wave.id} campuses={wave.campuses} />}
       </CardContent></Card>)}
     </section>}
     <Dialog open={closeOpen} onOpenChange={setCloseOpen}><DialogContent>
       <DialogHeader><DialogTitle>Close this survey?</DialogTitle><DialogDescription>{isDemo ? "This only demonstrates closing. No shared data will change." : "This stops new responses and generates the reports. After successful processing, raw responses are deleted for privacy. This survey cannot be reopened."}</DialogDescription></DialogHeader>
+      {campuses?.length ? <div className="text-sm space-y-1" data-testid="close-campus-check"><p>Closing ends the survey for every campus at once. A campus with fewer than 30 responses will not receive its own report:</p>
+        <ul className="list-disc pl-5">{campuses.map((c) => <li key={c.id}>{c.name}: {c.count} responses{c.count < 30 ? " (no campus report)" : ""}</li>)}</ul></div> : null}
       <p className="text-sm">{count} responses received; {target} required. The planned closing date is {displayDate(current?.closesAt)}.</p>
       <DialogFooter><Button variant="outline" onClick={() => setCloseOpen(false)}>Keep collecting</Button><Button disabled={!reached || !!props.closingId} onClick={() => {
         if (isDemo) setDemoMode("closed"); else if (current) props.onClose(current.id);

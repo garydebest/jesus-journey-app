@@ -238,6 +238,20 @@ export const onSurveyActivated = (waveId: string) => safely("activation trigger"
 });
 
 /** Only called after closeSurvey has committed verified report records. */
+/** Tells the owner which campus fees to return. The refund itself is one button in Admin. */
+async function sendCampusRefundNotice(church: Church, wave: SurveyWave) {
+  const { listWaveCampuses, refundDue } = await import("./multiSite");
+  const due = (await listWaveCampuses(wave.id)).filter((c) => refundDue(c) > 0);
+  if (!due.length) return;
+  const text = [
+    `${church.name}'s survey "${wave.label}" has closed. These campuses did not receive their own report, so their campus fees are due back:`, "",
+    ...due.map((c) => `- ${c.name}: ${(refundDue(c) / 100).toFixed(2)} ${wave.currency.toUpperCase()} plus tax (${c.reportStatus === "withheld" ? "withheld to protect a smaller campus" : `${c.count} responses`})`), "",
+    `To return them, open the survey in Admin and choose Refund beside each campus: ${appBaseUrl()}/#/admin`,
+  ].join("\n");
+  const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  await sendEmailDetailed({ to: internalNotificationsEmail(), subject: `Campus refund due: ${church.name}`, text, html: `<p>${escape(text).replace(/\n/g, "<br>")}</p>` });
+}
+
 export const onReportsReady = (waveId: string) => safely("reports trigger", async () => {
   const ctx = await load(waveId);
   if (!ctx || ctx.wave.status !== "closed") return;
@@ -245,6 +259,7 @@ export const onReportsReady = (waveId: string) => safely("reports trigger", asyn
   if (!snapshot?.reportPdfPath) return; // reports not durably saved: never announce
   await sendClientEmail("reports_ready", ctx.church, ctx.wave, "once");
   await sendInternalEmail("internal_reports_ready", ctx.church, ctx.wave, "once");
+  if (ctx.wave.multiSite) await sendCampusRefundNotice(ctx.church, ctx.wave);
   // A debrief date recorded before closing: the Survey Review goes out now.
   if (ctx.wave.debriefBookedAt) await onDebriefBooked(waveId);
 });

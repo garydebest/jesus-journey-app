@@ -66,3 +66,9 @@ Survey link: [Survey URL]
 Church code: [Participant Code]
 
 Thank you for participating.
+
+#### If your church has more than one campus
+
+**Announcement:** Our whole church is taking part in Jesus Journey, and every campus has its own code. Ours is [Campus Code]. If you attend more than one campus, please use the code for the one you attend most often, and complete the survey only once.
+
+**Email:** Enter our [Campus Name] code: [Campus Code].

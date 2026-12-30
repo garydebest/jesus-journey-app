@@ -13,7 +13,7 @@ const NUTSHELL_CAPTIONED_URL = "/resources/video/jesus-journey-in-a-nutshell-cap
 const NUTSHELL_CAPTIONS_VTT = "/resources/video/jesus-journey-in-a-nutshell-en.vtt";
 
 const JOURNEY_GROUPS = [
-  { title: "Prepare", items: [R.coordinatorGuide, R.orientationWorksheet, R.leadershipBriefing, R.readinessChecklist] },
+  { title: "Prepare", items: [R.coordinatorGuide, R.campusLeaderGuide, R.orientationWorksheet, R.leadershipBriefing, R.readinessChecklist] },
   { title: "Launch", items: [R.launchKitDocx, R.launchKitPdf] },
   { title: "Collect and close", items: [R.monitoringGuide, R.closingChecklist] },
   { title: "Interpret", items: [R.debriefPrep] },

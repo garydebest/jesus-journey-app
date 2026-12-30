@@ -31,7 +31,12 @@ def main():
         cmp = LD.compare(rows)
         if cmp:
             leaders_section = RL.comparison_flowables(cmp, LD)
-    RP.facilitator_pdf(Path(payload["facilitator_out"]), name, rows, sel, B, L, leaders_section=leaders_section)
+    campus_section = None
+    if payload.get("campuses"):
+        import campuses as CP
+        campus_section = CP.flowables(CP.profiles(rows, payload["campuses"], B), B)
+    RP.facilitator_pdf(Path(payload["facilitator_out"]), name, rows, sel, B, L,
+                       leaders_section=(leaders_section or []) + (campus_section or []) or None)
     summary = json.loads(json.dumps({k: v for k, v in sel.items()}, default=str))
     print(json.dumps({"ok": True, "summary": summary}))
 

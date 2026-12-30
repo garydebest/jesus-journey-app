@@ -7,6 +7,7 @@ const base = "/resources/client-journey";
 
 export const JOURNEY_RESOURCES = {
   coordinatorGuide: { label: "Survey Coordinator Guide", href: `${base}/prepare/jesus-journey-survey-coordinator-guide.pdf`, format: "PDF" },
+  campusLeaderGuide: { label: "Campus Leader Guide (multi-site churches)", href: `${base}/prepare/jesus-journey-campus-leader-guide.pdf`, format: "PDF" },
   orientationWorksheet: { label: "Orientation Preparation Worksheet", href: `${base}/prepare/jesus-journey-orientation-preparation-worksheet.pdf`, format: "PDF" },
   leadershipBriefing: { label: "Leadership Briefing Guide", href: `${base}/prepare/jesus-journey-leadership-briefing-guide.pdf`, format: "PDF" },
   readinessChecklist: { label: "Survey Readiness Checklist", href: `${base}/prepare/jesus-journey-survey-readiness-checklist.pdf`, format: "PDF" },

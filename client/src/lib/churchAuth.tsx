@@ -26,6 +26,8 @@ export interface ChurchViewer {
   id?: string;
   name: string;
   email: string;
+  /** Set for a campus leader, who sees only their campus and the overall report. */
+  campusId?: string | null;
 }
 
 interface ChurchAuthState {

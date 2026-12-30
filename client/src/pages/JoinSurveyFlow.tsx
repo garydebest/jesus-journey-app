@@ -54,7 +54,7 @@ function JoinSurveyContent({ code, isDemo }: { code: string; isDemo: boolean }) 
   const [screen, setScreen] = useState<Screen>(isDemo ? "intro" : "loading");
   const [state, setState] = useState<SurveyState>(emptyState());
   const [comment, setComment] = useState("");
-  const [meta, setMeta] = useState<{ waveLabel: string; churchName: string } | null>(isDemo ? PARTICIPANT_DEMO_META : null);
+  const [meta, setMeta] = useState<{ waveLabel: string; churchName: string; campusName?: string } | null>(isDemo ? PARTICIPANT_DEMO_META : null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [ethnicityPreset, setEthnicityPreset] = useState<EthnicityPreset>("international");
   // Honour-system reminder shown once a valid church code is accepted, before the first question.
@@ -79,7 +79,7 @@ function JoinSurveyContent({ code, isDemo }: { code: string; isDemo: boolean }) 
         const res = await apiRequest("GET", `/api/join/${encodeURIComponent(code)}`);
         const json = await res.json();
         if (!cancelled) {
-          setMeta({ waveLabel: json.waveLabel, churchName: json.churchName });
+          setMeta({ waveLabel: json.waveLabel, churchName: json.churchName, campusName: json.campusName });
           setScreen("intro");
         }
       } catch (err: any) {
@@ -201,8 +201,11 @@ function JoinSurveyContent({ code, isDemo }: { code: string; isDemo: boolean }) 
         <div className="max-w-xl w-full text-center space-y-6">
           <div className="flex justify-center"><JJLogo className="h-16 w-16" /></div>
           <h1 className="text-xl font-semibold tracking-tight" data-testid="text-join-title">
-            {meta?.churchName} — {meta?.waveLabel}
+            {meta?.campusName ? `${meta.churchName}, ${meta.campusName}` : `${meta?.churchName} — ${meta?.waveLabel}`}
           </h1>
+          {meta?.campusName && <p className="text-sm text-muted-foreground" data-testid="text-campus-check">
+            Not your campus? <button type="button" className="underline underline-offset-4" onClick={() => setLocation("/")}>Go back</button> and enter the code for the campus you attend most often.
+          </p>}
           <p className="text-sm text-muted-foreground leading-relaxed">
             {isDemo ? (
               <>Try the same questions and screens that people see when taking their church's survey.
@@ -212,6 +215,10 @@ function JoinSurveyContent({ code, isDemo }: { code: string; isDemo: boolean }) 
             No name is requested. Your survey answers are combined for reporting to church leadership.
             Optional written comments may appear separately, so please avoid identifying details.</>)}
           </p>
+          {meta?.campusName && <p className="text-sm text-muted-foreground leading-relaxed">
+            Your answers will be combined with others from your campus and from the whole church. Written comments may
+            appear in the comments reports read by campus and senior leaders.
+          </p>}
           <p className="text-sm text-muted-foreground leading-relaxed">
             Takes about 10-15 minutes.
           </p>
@@ -224,17 +231,19 @@ function JoinSurveyContent({ code, isDemo }: { code: string; isDemo: boolean }) 
           <SurveyCopyright className="pt-4" />
         </div>
         <Dialog open={onceReminderOpen} onOpenChange={setOnceReminderOpen}>
-          <DialogContent className="max-w-md" data-testid="dialog-once-reminder">
+          <DialogContent className="max-w-lg" data-testid="dialog-once-reminder">
             <DialogHeader>
               <DialogTitle>Before you begin</DialogTitle>
               <DialogDescription asChild>
                 <div className="space-y-3 text-sm leading-relaxed">
-                  <p>Please complete your church's survey only once so that each person is counted once in the church's results.</p>
+                  <p>{meta?.campusName
+                    ? "Please complete the survey only once, even if you attend more than one campus. Use the code for the campus you attend most often."
+                    : "Please complete your church's survey only once so that each person is counted once in the church's results."}</p>
                   <p>If you'd like to explore the questions first, take the individual survey without a church code, then return here when you're ready to submit your church response.</p>
                 </div>
               </DialogDescription>
             </DialogHeader>
-            <DialogFooter className="gap-2 sm:gap-2">
+            <DialogFooter className="flex-wrap gap-2 sm:gap-2 sm:space-x-0">
               <Button
                 variant="outline"
                 onClick={() => {
@@ -377,7 +386,7 @@ function JoinSurveyContent({ code, isDemo }: { code: string; isDemo: boolean }) 
 
   if (!isDemo) {
     return <><div className="border-b bg-primary/5 px-4 py-3 text-center text-sm print:hidden" data-testid="group-report-confirmation">
-      Your response has been submitted to {meta?.churchName}. Print or save your private report before leaving this page.
+      Your response has been submitted to {meta?.churchName}{meta?.campusName ? `, ${meta.campusName}` : ""}. Print or save your private report before leaving this page.
     </div><Report items={state.items} preMaturity={state.preMaturity}
       postMaturity={state.postMaturity} change={state.change}
       onRestart={() => { setState(emptyState()); setComment(""); setLocation("/"); }} /></>;
