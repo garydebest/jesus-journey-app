@@ -46,6 +46,7 @@ export const limits = {
   resetRequestPerEmail: new Limiter(3, 60 * MIN),
   resetRequestPerAddress: new Limiter(10, 60 * MIN),
   resetCompletePerAddress: new Limiter(10, 15 * MIN),
+  payoutLinkPerAddress: new Limiter(15, 15 * MIN),
   signupPerAddress: new Limiter(10, 60 * MIN),
 };
 

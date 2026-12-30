@@ -1,5 +1,6 @@
 import { longDate, type CycleView, type MovementChurchView, type MovementFees } from "@shared/movements";
 import { BALANCE_LABELS } from "@shared/movements";
+import type { InvoiceStatus } from "@shared/payouts";
 
 const SYMBOLS: Record<string, string> = { cad: "CA$", usd: "US$", gbp: "£", eur: "€" };
 export const money = (cents: number, currency: string) => `${SYMBOLS[currency] ?? ""}${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
@@ -15,3 +16,4 @@ export async function openInTab(getUrl: () => Promise<string>) {
     if (tab && !tab.closed) tab.location.href = full; else window.location.href = full;
   } catch (err) { tab?.close(); throw err; }
 }
+export const INVOICE_STATUS: Record<InvoiceStatus, string> = { draft: "Waiting for the payee", confirmed: "Ready to pay", batched: "Prepared in Wise", paid: "Paid" };

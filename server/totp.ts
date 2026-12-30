@@ -110,6 +110,9 @@ export function decryptSecret(stored: string): string {
   return Buffer.concat([decipher.update(Buffer.from(data, "base64url")), decipher.final()]).toString("utf8");
 }
 
+/** A signature only this server can make, for links that must keep working without storing a token. */
+export const signText = (text: string) => createHmac("sha256", encryptionKey()).update(text).digest("base64url");
+
 /** Throws in production when the encryption key is missing, so startup can warn early. */
 export function assertAdminSecretKeyConfigured(): void {
   encryptionKey();

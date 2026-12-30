@@ -2,6 +2,7 @@
 // Movements and networks: rules shared by the server and the browser.
 // ---------------------------------------------------------------------------
 import { z } from "zod";
+import type { TrainingView } from "./payouts";
 
 export const MOVEMENT_MIN_CHURCHES = 3;
 export const FIRST_CYCLE_MONTHS = 12;
@@ -58,7 +59,7 @@ export interface CycleView {
 }
 export interface MovementView {
   id: string; name: string; leaderName: string; leaderEmail: string; country: string; expectedChurches: number; code: string | null; invitationUrl: string | null;
-  invitation: { subject: string; body: string } | null; fees: MovementFees; currency: string; cycles: CycleView[]; churches: MovementChurchView[]; canStartNextCycle: boolean;
+  invitation: { subject: string; body: string } | null; fees: MovementFees; currency: string; cycles: CycleView[]; churches: MovementChurchView[]; canStartNextCycle: boolean; training?: TrainingView;
 }
 
 export const longDate = (iso: string) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-US", { timeZone: "UTC", year: "numeric", month: "long", day: "numeric" });

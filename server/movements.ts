@@ -323,12 +323,14 @@ async function signedUpCount(cycle: Cycle): Promise<number> {
 
 // ---- The end of a cycle -------------------------------------------------------------
 /** One worker per cycle at a time, across the daily sweep and dashboard visits. */
-async function withCycleLock<T>(cycleId: string, fn: () => Promise<T>): Promise<T | undefined> {
+const withCycleLock = <T>(cycleId: string, fn: () => Promise<T>) => withLock(`movement-cycle:${cycleId}`, fn);
+/** Runs fn if no other server process holds this lock; otherwise returns undefined. */
+export async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T | undefined> {
   const client = await pool.connect();
   try {
-    const { rows } = await client.query("SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS ok", [`movement-cycle:${cycleId}`]);
+    const { rows } = await client.query("SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS ok", [key]);
     if (!rows[0].ok) return undefined;
-    try { return await fn(); } finally { await client.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [`movement-cycle:${cycleId}`]); }
+    try { return await fn(); } finally { await client.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [key]); }
   } finally { client.release(); }
 }
 

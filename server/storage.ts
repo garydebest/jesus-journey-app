@@ -1,5 +1,6 @@
 import { Pool } from "pg";
 import { movementTablesSql } from "./movementTables";
+import { payoutTablesSql } from "./payoutTables";
 import { databaseSsl } from "./database-ssl";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { eq, desc, and, sql } from "drizzle-orm";
@@ -245,6 +246,7 @@ export function ensureBootstrapped(): Promise<void> {
       await pool.query(`CREATE INDEX IF NOT EXISTS church_email_events_wave_idx ON church_email_events (wave_id)`);
       // Movements and networks (December 2026).
       await pool.query(movementTablesSql);
+      await pool.query(payoutTablesSql);
     })();
   }
   return bootstrapped;
