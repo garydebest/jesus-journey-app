@@ -33,10 +33,13 @@ import {
   type AdminRequest,
   type AuthedRequest,
 } from "./auth";
-import { CAMPUS_FEES } from "./pricing";
+import { CAMPUS_FEES, MOVEMENT_FEES } from "./pricing";
 import { campusEditSchema, campusListSchema } from "@shared/multiSite";
 import * as multiSite from "./multiSite";
 import { canAccessChurch, facilitatorWave, isOwner, limitFacilitators } from "./facilitatorAccess";
+import * as movements from "./movements";
+import { registerAdminMovementRoutes, registerMovementRoutes } from "./movementRoutes";
+import { MOVEMENT_CODE_MESSAGE, isMovementCode } from "@shared/movements";
 import * as adminAccounts from "./adminAccounts";
 import * as team from "./churchTeam";
 import { deleteChurchNow, protectionReasons, recordChurchSignIn, runUnusedAccountSweep, scheduledDeletionDate, sendSignupEmails } from "./unusedAccounts";
@@ -144,6 +147,8 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     });
   });
 
+  registerMovementRoutes(app);
+
   // -------------------------------------------------------------------
   // Church self-serve auth
   // -------------------------------------------------------------------
@@ -172,8 +177,18 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     if ((req.body as { confirmDifferentChurch?: boolean }).confirmDifferentChurch !== true && await team.similarChurchExists(parsed.data.name)) {
       return res.status(409).json({ message: "A church with this name already has a Jesus Journey account.", code: "CHURCH_NAME_EXISTS" });
     }
+    // Check the movement code before creating anything, so a typing mistake can be fixed on the form.
+    const movementCode = String((req.body as { movementCode?: string }).movementCode ?? "").trim();
+    let movement: movements.Movement | null = null;
+    try {
+      if (movementCode) movement = await movements.movementForCode(movementCode);
+    } catch (err) {
+      if (err instanceof movements.MovementError) return res.status(err.status).json({ message: err.message, code: err.code });
+      throw err;
+    }
     const passwordHash = await bcrypt.hash(password, 10);
     const church = await storage.createChurch(parsed.data, passwordHash);
+    if (movement) await movements.connectNewChurch(movement, church);
     const token = createSession(church.id);
     res.status(201).json({ token, church: sanitizeChurch(church) });
     void sendSignupEmails(church);
@@ -450,7 +465,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     }
     res.setHeader("Cache-Control", "no-store");
     const region = regionForRequest(req);
-    res.json({ tiers: publicPricingList(region), region, currency: REGION_CURRENCY[region], campusFees: CAMPUS_FEES[region], stripeConfigured: isStripeConfigured() });
+    res.json({ tiers: publicPricingList(region), region, currency: REGION_CURRENCY[region], campusFees: CAMPUS_FEES[region], movementFees: MOVEMENT_FEES[region], stripeConfigured: isStripeConfigured() });
   });
 
   // -------------------------------------------------------------------
@@ -844,6 +859,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
   });
   app.get("/api/join/:code", async (req, res) => {
     if (isParticipantDemoCode(req.params.code)) return res.json(PARTICIPANT_DEMO_META);
+    if (isMovementCode(req.params.code)) return res.status(404).json({ message: MOVEMENT_CODE_MESSAGE, code: "MOVEMENT_CODE" });
     const resolved = await storage.resolveJoinCode(String(req.params.code));
     if (!resolved) return res.status(404).json({ message: "No survey found with that code" });
     const { wave, campus } = resolved;
@@ -860,11 +876,13 @@ export async function registerRoutes(httpServer: Server, app: Express) {
       return res.status(409).json({ message: RESPONSE_LIMIT_MESSAGE, code: "RESPONSE_LIMIT_REACHED" });
     }
     const church = await storage.getChurchById(wave.churchId);
+    const movementName = await movements.movementNameForSurvey(wave.id);
     res.json({
       waveId: wave.id,
       waveLabel: wave.label,
       churchName: church?.name ?? "Your church",
       ...(campus ? { campusName: campus.name } : {}),
+      ...(movementName ? { movementName } : {}),
     });
   });
 
@@ -1290,6 +1308,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
   // Every admin route below this line: owners pass, facilitators are held to
   // their assigned churches and permitted actions (server/facilitatorAccess.ts).
   app.use("/api/admin", requireAdminAuth, limitFacilitators);
+  registerAdminMovementRoutes(app);
   const waveFor = (req: any, wave: any) => isOwner((req as AdminRequest).admin) ? adminWave(wave) : facilitatorWave(adminWave(wave));
 
   // Record who did what for every administrator action on a church survey
@@ -2066,7 +2085,12 @@ export async function registerRoutes(httpServer: Server, app: Express) {
             await storage.markWavePaid(wave.id, session.payment_intent ?? undefined);
           }
           if (wave) void onWavePaid(wave.id); // idempotent: sends at most once per survey
+          else if (session.metadata?.movementCycleId) await movements.recordSetupPayment(session);
         }
+      }
+      if (event.type === "invoice.paid") {
+        const cycle = await movements.cycleForInvoice(String(event.data.object?.id));
+        if (cycle) await movements.advanceCycle(cycle.id);
       }
       // checkout.session.expired / async_payment_failed: leave the wave in
       // pending_payment — the church can retry checkout or abandon it via
@@ -2092,7 +2116,9 @@ export async function registerRoutes(httpServer: Server, app: Express) {
       try { journey = await runJourneySweep(); } catch (err: any) { journey = { error: String(err?.message ?? err) }; }
       let unusedAccounts: Awaited<ReturnType<typeof runUnusedAccountSweep>> | { error: string };
       try { unusedAccounts = await runUnusedAccountSweep(); } catch (err: any) { unusedAccounts = { error: String(err?.message ?? err) }; }
-      res.json({ ...result, journey, unusedAccounts });
+      let movementCycles: Awaited<ReturnType<typeof movements.runMovementSweep>> | { error: string };
+      try { movementCycles = await movements.runMovementSweep(); } catch (err: any) { movementCycles = { error: String(err?.message ?? err) }; }
+      res.json({ ...result, journey, unusedAccounts, movementCycles });
     } catch (err: any) {
       console.error("Reminder sweep error:", err?.message ?? err);
       res.status(500).json({ message: "Reminder sweep failed" });

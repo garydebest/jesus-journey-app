@@ -9,8 +9,9 @@ from statistics import median
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from stats import mean, var, mean_diff, paired, prop_diff  # noqa: E402
+from stats import mean, prop_diff  # noqa: E402
 import phrase_library as L  # noqa: E402
+import tally as T  # noqa: E402
 
 _INSTRUMENT = json.loads((HERE / "instrument.json").read_text())
 PATHWAYS = _INSTRUMENT["pathways"]
@@ -79,10 +80,6 @@ def share_words(p):
                   (.7, "about two thirds"), (.78, "about 3 in 4"), (.86, "about 4 in 5"), (1.01, "about 9 in 10")]:
         if p < hi: return w
 
-def pscore(r, pw, kind=None):
-    items = [c for c in pw["items"] if kind is None or (kind == "b") == BEL(c)]
-    return mean([r[c] for c in items]) if items else None
-
 def lc(s): return s[0].lower() + s[1:]
 
 def tagged(text, tag):
@@ -94,51 +91,52 @@ def tagged(text, tag):
     return text.rstrip(".") + (tag + "." if tag else ".")
 
 # ------------------------------------------------------------------ selection
+def totals(rows):
+    """Respondent rows, or totals already made from them, as totals."""
+    return rows if isinstance(rows, dict) else T.tally(rows, sys.modules[__name__])
+
+
 def select(rows):
-    full = [r for r in rows if r["stage"] >= 3 and r.get("full_form", True)]
-    out = dict(n=len(rows), n_full=len(full), stage_counts={s: sum(r["stage"] == s for r in rows) for s in range(1, 6)})
+    """Choose the report's lines. `rows` may be respondent rows or a movement's combined totals."""
+    t = totals(rows); F = t["full"]; n = t["n"]
+    out = dict(n=n, n_full=F["n"], stage_counts={s: t["stage"][str(s)] for s in range(1, 6)})
     # Fewer than 10 full-survey answers: no Goal-table lines (privacy floor and too little data).
-    out["goal_tables_withheld"] = len(full) < MIN_N
-    if out["goal_tables_withheld"]:
-        full = []
+    out["goal_tables_withheld"] = F["n"] < MIN_N
+    nf = 0 if out["goal_tables_withheld"] else F["n"]
+    stages = {s: b for s, b in F["stages"].items()} if nf else {}
+    scales = T.Scales(sys.modules[__name__])
+    agree = {c: sum(b["agree"][c] for b in stages.values()) for c in CODES}
     # items: each person's item score minus that person's average on items of the same kind (belief / practice)
-    items = {}
-    for c in (CODES if full else []):
-        same = [k for k in CODES if BEL(k) == BEL(c)]
-        d = [r[c] - mean([r[k] for k in same]) for r in full]
-        res = paired(d, conf=.99)
-        items[c] = dict(mean=round(mean([r[c] for r in full]), 2), rel=res)
+    items = {c: dict(mean=round(sum(b["sum"][c] for b in stages.values()) / nf, 2),
+                     rel=T.one_sample(T.moments(nf, F["rel"][c], len(scales.same[c])), .99)) for c in (CODES if nf else [])}
     out["items"] = {c: dict(mean=v["mean"], rel=round(v["rel"]["diff"], 2), lo=round(v["rel"]["lo"], 2), hi=round(v["rel"]["hi"], 2)) for c, v in items.items()}
-    pct = {c: round(100 * sum(r[c] >= 4 for r in full) / len(full)) for c in items}
+    pct = {c: round(100 * agree[c] / nf) for c in items}
     out["pct"] = pct
     strong = {c for c in items if pct[c] >= FIX_S}
     weak = {c for c in items if pct[c] < FIX_O}
-    pw_pct = lambda codes: round(100 * mean([mean([r[c] >= 4 for c in codes]) for r in full])) if full else 0
+    pw_pct = lambda codes: round(100 * sum(agree[c] for c in codes) / (nf * len(codes))) if nf else 0
 
     # belief-practice gaps relative to this church's own average gap
-    gap_pw = [p for p in PATHWAYS if full and any(BEL(c) for c in p["items"]) and any(not BEL(c) for c in p["items"])]
-    per = {p["num"]: [pscore(r, p, "b") - pscore(r, p, "p") for r in full] for p in gap_pw}
-    avg_gap = [mean([per[p["num"]][i] for p in gap_pw]) for i in range(len(full))]
     gaps = {}
-    for p in gap_pw:
-        res = paired([per[p["num"]][i] - avg_gap[i] for i in range(len(full))], conf=.99)
-        gaps[p["num"]] = dict(gap=round(mean(per[p["num"]]), 2), vs_avg=round(res["diff"], 2), lo=round(res["lo"], 2), hi=round(res["hi"], 2))
+    for p in (scales.gap if nf else []):
+        res = T.one_sample(T.moments(nf, F["gap_rel"][str(p["num"])], T.PW_SCALE * len(scales.gap)), .99)
+        gaps[p["num"]] = dict(gap=round(T.moments(nf, F["gap"][str(p["num"])], T.PW_SCALE)[1], 2), vs_avg=round(res["diff"], 2), lo=round(res["lo"], 2), hi=round(res["hi"], 2))
     out["gaps"] = gaps
     wide = {k for k, g in gaps.items() if g["vs_avg"] >= .15 and g["lo"] > 0}
     close = {k for k, g in gaps.items() if g["vs_avg"] <= -.15 and g["hi"] < 0}
 
     # stage departures (stages with at least MIN_N people among Believing / Trusting / Jesus Centered)
-    st_ok = [s for s in (3, 4, 5) if sum(r["stage"] == s for r in full) >= MIN_N]
+    st_ok = [s for s in (3, 4, 5) if nf and stages[str(s)]["n"] >= MIN_N]
     stage_flags = {}
     if len(st_ok) >= 2:
-        by = {s: [r for r in full if r["stage"] == s] for s in st_ok}
-        sc = {p["num"]: {s: [pscore(r, p) for r in by[s]] for s in st_ok} for p in PATHWAYS}
+        # per pathway and stage: (people, average score, variance)
+        sc = {p["num"]: {s: T.moments(stages[str(s)]["n"], stages[str(s)]["pw"][str(p["num"])], T.PW_SCALE) for s in st_ok} for p in PATHWAYS}
         steps = list(zip(st_ok, st_ok[1:]))
-        med_step = {st: median(mean(sc[k][st[1]]) - mean(sc[k][st[0]]) for k in sc) for st in steps}
-        med_tot = median(mean(sc[k][st_ok[-1]]) - mean(sc[k][st_ok[0]]) for k in sc)
+        med_step = {st: median(sc[k][st[1]][1] - sc[k][st[0]][1] for k in sc) for st in steps}
+        med_tot = median(sc[k][st_ok[-1]][1] - sc[k][st_ok[0]][1] for k in sc)
         for k in sc:
-            tot = mean_diff(sc[k][st_ok[-1]], sc[k][st_ok[0]], conf=.99)
-            stp = {st: mean_diff(sc[k][st[1]], sc[k][st[0]], conf=.99) for st in steps}
+            tot = T.two_sample(sc[k][st_ok[-1]], sc[k][st_ok[0]], .99)
+            stp = {st: T.two_sample(sc[k][st[1]], sc[k][st[0]], .99) for st in steps}
             f = None
             for st, d in stp.items():
                 if d["diff"] <= -STAGE_DIFF and d["hi"] < 0: f = ("falls_back", STAGE_NAMES[st[1]])
@@ -151,7 +149,7 @@ def select(rows):
             if not f and tot["diff"] >= med_tot + STAGE_DIFF and tot["lo"] > med_tot:
                 best = max(steps, key=lambda st: stp[st]["diff"] - med_step[st]); f = ("rises_more", STAGE_NAMES[best[1]])
             if f:
-                stage_flags[k] = dict(kind=f[0], stage=f[1], scores={STAGE_NAMES[s]: round(mean(sc[k][s]), 2) for s in st_ok},
+                stage_flags[k] = dict(kind=f[0], stage=f[1], scores={STAGE_NAMES[s]: round(sc[k][s][1], 2) for s in st_ok},
                                       total=round(tot["diff"], 2), typical_total=round(med_tot, 2),
                                       steps={f"{STAGE_NAMES[a]} to {STAGE_NAMES[b]}": (round(stp[(a, b)]["diff"], 2), round(med_step[(a, b)], 2)) for a, b in steps})
     out["stages_used"] = [STAGE_NAMES[s] for s in st_ok]
@@ -192,7 +190,7 @@ def select(rows):
             if k in close and any(c in strong for c in codes if not BEL(c)): S.append((-gaps[k]["vs_avg"], L.BELIEF_GAP_CLOSE.format(pathway_lc=lc(p["name"])), f"gap:{k}"))
             if fl and fl["kind"] == "rises_more" and pw_pct(p["items"]) >= FIX_S:
                 S.append((.6, L.STAGE["rises_more"].format(pathway=p["name"], stage=fl["stage"]), f"stage:{k}"))
-        if full and any(set(PAIR) <= set(p["items"]) for p in pws):
+        if nf and any(set(PAIR) <= set(p["items"]) for p in pws):
             a, b = (pct[c] for c in PAIR); ra, rb = (items[c]["rel"]["diff"] for c in PAIR)
             if a >= FIX_S and b >= FIX_S: S.append(((ra + rb) / 2, L.PAIR["both"], "pair:" + ",".join(PAIR)))
             elif a >= FIX_S and b < FIX_O: O.append((-rb, L.PAIR["already_only"], "pair:" + ",".join(PAIR)))
@@ -200,9 +198,7 @@ def select(rows):
             elif a < FIX_O and b < FIX_O: O.append((-min(ra, rb), L.PAIR["neither"], "pair:" + ",".join(PAIR)))
         S.sort(key=lambda x: -x[0]); O.sort(key=lambda x: -x[0])
         # Goal-level standing: practice items in this Goal vs all practice items, per person
-        prac = [c for p in pws for c in p["items"] if not BEL(c)]
-        allp = [c for c in CODES if not BEL(c)]
-        res = paired([mean([r[c] for c in prac]) - mean([r[c] for c in allp]) for r in full], conf=.99)
+        res = T.one_sample(T.moments(nf, F["goal"][g], len(scales.goal[g]) * len(scales.pra)), .99)
         goals[g] = dict(strengths=S[:CAP], opportunities=O[:CAP], overflow_s=S[CAP:], overflow_o=O[CAP:], standing=res)
     lo_g = min(goals, key=lambda g: goals[g]["standing"]["diff"]); hi_g = max(goals, key=lambda g: goals[g]["standing"]["diff"])
     out["greatest_opportunity"] = lo_g if goals[lo_g]["standing"]["hi"] < 0 and goals[lo_g]["opportunities"] else None
@@ -214,7 +210,7 @@ def select(rows):
 
     # ---------------- About ourselves
     A = []
-    n = len(rows); sc_ = out["stage_counts"]
+    sc_ = out["stage_counts"]; ch = t["change"]; about = t["about"]
     def add(key, share=None, **kw):
         obs, q = L.ABOUT[key]
         A.append(dict(key=key, obs=obs.format(share=share_words(share) if share is not None else "", **kw), q=q.format(**kw) if q else ""))
@@ -224,65 +220,55 @@ def select(rows):
     jc = sc_[5] / n
     if jc < .15: add("stage_centered_few", jc)
     elif jc >= .3: add("stage_centered_many", jc)
-    grow = sum(r["change"] in (1, 2) for r in rows) / n; same = sum(r["change"] == 3 for r in rows) / n; fade = sum(r["change"] in (4, 5) for r in rows) / n
+    grow = (ch["1"] + ch["2"]) / n; same = ch["3"] / n; fade = (ch["4"] + ch["5"]) / n
+    all_growing = ch["1"] + ch["2"]
     if grow >= .6: add("growth_most", grow)
     elif same >= .3: add("growth_same", same)
     if fade >= .08: add("fading", fade)
     for s in (3, 4, 5):
-        g_in = [r for r in rows if r["stage"] == s]; g_out = [r for r in rows if r["stage"] != s]
-        if len(g_in) >= MIN_N and len(g_out) >= MIN_N:
-            d = prop_diff(sum(r["change"] in (1, 2) for r in g_in), len(g_in), sum(r["change"] in (1, 2) for r in g_out), len(g_out), conf=.95)
+        n_in = sc_[s]; k_in = t["stage_growing"][str(s)]
+        if n_in >= MIN_N and n - n_in >= MIN_N:
+            d = prop_diff(k_in, n_in, all_growing - k_in, n - n_in, conf=.95)
             if d["diff"] <= -15 and d["hi"] < 0: add("growth_stage_low", stage=STAGE_NAMES[s])
-    def cnt(f): return sum(1 for r in rows if f(r))
-    wk = cnt(lambda r: r["attendance"] == "Every week")
-    infreq = cnt(lambda r: r["attendance"] in ("Monthly", "Every few months", "Infrequently or never"))
+    wk, infreq = about["weekly"], about["infrequent"]
     if wk / n >= .6: add("attend_weekly", wk / n)
     if infreq >= MIN_N and infreq / n >= .15: add("attend_infrequent", infreq / n)
-    new = cnt(lambda r: r["tenure"] in ("Less than 1 year", "1-2 years"))
+    new = about["new"]
     if new >= MIN_N and new / n >= .2: add("newcomers", new / n)
-    old = cnt(lambda r: r["tenure"] == "11 or more years")
+    old = about["long"]
     if old >= MIN_N and old / n >= .35: add("long_tenure", old / n)
-    ya = cnt(lambda r: r["age"] in ("16-19", "20-29"))
+    ya = about["young"]
     if ya >= MIN_N: add("young_adults", ya / n)
     elif ya / n < .12: add("young_adults_few", ya / n)
-    o60 = cnt(lambda r: r["age"] == "60 and older")
+    o60 = about["older"]
     if o60 >= MIN_N and o60 / n >= .35: add("older", o60 / n)
-    kids = cnt(lambda r: r["children"] == "Yes")
+    kids = about["kids"]
     if kids >= MIN_N and kids / n >= .3: add("children", kids / n)
-    sing = cnt(lambda r: r["relationship"] in ("Independent single", "Single in relationship"))
+    sing = about["single"]
     if sing >= MIN_N and sing / n >= .2: add("singles", sing / n)
-    sep = cnt(lambda r: r["relationship"] in ("Divorced", "Married but separated"))
+    sep = about["separated"]
     if sep >= MIN_N: add("separated", sep / n)
-    vm = cnt(lambda r: r["ethnicity"] == "Other")
+    vm = about["minority"]
     if vm >= MIN_N: add("minorities", vm / n)
-    nsg = cnt(lambda r: r["smallgroup"] in ("Every few months", "Infrequently or never"))
+    nsg = about["no_small_group"]
     if nsg >= MIN_N and nsg / n >= .3: add("no_small_group", nsg / n)
-    vol = cnt(lambda r: r["volunteer"] in ("Every week", "A few times/month"))
+    vol = about["volunteer"]
     if vol / n < .45: add("volunteer_few", vol / n)
     # group anomalies: growth and stage-matched pathway differences (strict: whole-screen 5% chance control)
-    groups = []
-    for fld, vals in [("age", ["16-19", "20-29", "30-39", "40-49", "50-59", "60 and older"]), ("gender", ["Male", "Female"]),
-                      ("tenure", ["Less than 1 year", "1-2 years", "3-5 years", "6-10 years", "11 or more years"])]:
-        for v in vals: groups.append((L.GROUP_LABELS[fld][v], lambda r, f=fld, v=v: r[f] == v))
-    groups += [("Those of us who seldom attend", lambda r: r["attendance"] in ("Monthly", "Every few months", "Infrequently or never")),
-               ("Those of us not in a small group", lambda r: r["smallgroup"] in ("Every few months", "Infrequently or never")),
-               ("People of non-White backgrounds", lambda r: r["ethnicity"] == "Other"),
-               ("Single people", lambda r: r["relationship"] in ("Independent single", "Single in relationship")),
-               ("Households with children", lambda r: r["children"] == "Yes")]
+    groups = T.groups(L)
     flags = []
     n_tests = len(groups) * (1 + len(PATHWAYS)); conf = 1 - .05 / n_tests
-    stage_mean = {(p["num"], s): mean([pscore(r, p) for r in full if r["stage"] == s]) for p in PATHWAYS for s in (3, 4, 5) if any(r["stage"] == s for r in full)}
-    for label, f in groups:
-        gi = [r for r in rows if f(r)]; go = [r for r in rows if not f(r)]
-        if len(gi) >= MIN_N and len(go) >= MIN_N:
-            d = prop_diff(sum(r["change"] in (1, 2) for r in gi), len(gi), sum(r["change"] in (1, 2) for r in go), len(go), conf=conf)
+    for gkey, label, _ in groups:
+        G = t["groups"][gkey]
+        if G["n"] >= MIN_N and n - G["n"] >= MIN_N:
+            d = prop_diff(G["growing"], G["n"], all_growing - G["growing"], n - G["n"], conf=conf)
             if d["diff"] <= -15 and d["hi"] < 0: flags.append((abs(d["diff"]) / 50, "group_growth_low", dict(group=label, group_lc=lc(label))))
-        fi = [r for r in full if f(r)]; fo = [r for r in full if not f(r)]
-        if len(fi) >= MIN_N and len(fo) >= MIN_N:
+        n_in = sum(b["n"] for b in G["full"].values())
+        if nf and n_in >= MIN_N and nf - n_in >= MIN_N:
+            rest = T.rest_of(stages, G["full"])
             for p in PATHWAYS:
-                ri = [pscore(r, p) - stage_mean[(p["num"], r["stage"])] for r in fi]
-                ro = [pscore(r, p) - stage_mean[(p["num"], r["stage"])] for r in fo]
-                d = mean_diff(ri, ro, conf=conf)
+                k = str(p["num"])
+                d = T.two_sample(T.stage_matched(G["full"], stages, k), T.stage_matched(rest, stages, k), conf)
                 if abs(d["diff"]) >= STAGE_DIFF and (d["hi"] < 0 or d["lo"] > 0):
                     flags.append((abs(d["diff"]), "group_pathway_low" if d["diff"] < 0 else "group_pathway_high",
                                   dict(group=label, group_lc=lc(label), pathway=p["name"], pathway_lc=p["name"].lower())))
@@ -382,15 +368,15 @@ def render(name, rows, sel):
     return "\n".join(w)
 
 # ------------------------------------------------------------------ facilitator report
-def am(rows, codes):
+def am(stage, codes):
     """% answering Always / Most of the time (4-5) on the average of codes: the measure the full report shows."""
-    return round(100 * mean([mean([r[c] >= 4 for c in codes]) for r in rows])) if rows else None
+    return round(100 * sum(stage["agree"][c] for c in codes) / (stage["n"] * len(codes)))
 
 def stage_am(full, codes, sel):
     parts = []
     for s in (3, 4, 5):
-        g = [r for r in full if r["stage"] == s]
-        parts.append(f"{STAGE_NAMES[s]} {am(g, codes)}%" if len(g) >= MIN_N else f"{STAGE_NAMES[s]} n<10")
+        g = full["stages"][str(s)]
+        parts.append(f"{STAGE_NAMES[s]} {am(g, codes)}%" if g["n"] >= MIN_N else f"{STAGE_NAMES[s]} n<10")
     return " · ".join(parts)
 
 def evidence(src, sel, full):
@@ -423,35 +409,34 @@ def evidence(src, sel, full):
     return "", ""
 
 def about_numbers(key, rows, sel):
-    n = len(rows); sc = sel["stage_counts"]
-    c = lambda f: sum(1 for r in rows if f(r))
+    t = totals(rows); n = t["n"]; sc = sel["stage_counts"]; ch = t["change"]; about = t["about"]
     pct = lambda k: f"{k} of {n} ({round(100 * k / n)}%)"
     m = {
         "stage_all": lambda: ", ".join(f"{['', 'Distant', 'Exploring', 'Believing', 'Trusting', 'Jesus Centered'][s]} {sc[s]}" for s in range(1, 6)),
         "stage_early": lambda: f"Distant, Exploring and Believing: {pct(sc[1] + sc[2] + sc[3])}",
         "stage_centered_few": lambda: f"Jesus Centered: {pct(sc[5])}",
         "stage_centered_many": lambda: f"Jesus Centered: {pct(sc[5])}",
-        "growth_most": lambda: f"Growing significantly or a little: {pct(c(lambda r: r['change'] in (1, 2)))}",
-        "growth_same": lambda: f"About the same: {pct(c(lambda r: r['change'] == 3))}",
-        "fading": lambda: f"Fading somewhat or a lot: {round(100 * c(lambda r: r['change'] in (4, 5)) / n)}%",
-        "attend_weekly": lambda: f"Every week: {pct(c(lambda r: r['attendance'] == 'Every week'))}",
-        "attend_infrequent": lambda: f"Monthly or less: {pct(c(lambda r: r['attendance'] in ('Monthly', 'Every few months', 'Infrequently or never')))}",
-        "newcomers": lambda: f"Less than 1 year or 1–2 years: {pct(c(lambda r: r['tenure'] in ('Less than 1 year', '1-2 years')))}",
-        "long_tenure": lambda: f"11 or more years: {pct(c(lambda r: r['tenure'] == '11 or more years'))}",
-        "young_adults": lambda: f"Ages 16–29: {pct(c(lambda r: r['age'] in ('16-19', '20-29')))}",
-        "young_adults_few": lambda: f"Ages 16–29: {round(100 * c(lambda r: r['age'] in ('16-19', '20-29')) / n)}%",
-        "older": lambda: f"60 and older: {pct(c(lambda r: r['age'] == '60 and older'))}",
-        "children": lambda: f"Any children at home: {pct(c(lambda r: r['children'] == 'Yes'))}",
-        "singles": lambda: f"Independent single or single in a relationship: {pct(c(lambda r: r['relationship'] in ('Independent single', 'Single in relationship')))}",
-        "separated": lambda: f"Divorced or separated: {pct(c(lambda r: r['relationship'] in ('Divorced', 'Married but separated')))}",
-        "minorities": lambda: f"Any choice other than White/Caucasian: {pct(c(lambda r: r['ethnicity'] == 'Other'))}",
-        "no_small_group": lambda: f"Small group every few months or less: {pct(c(lambda r: r['smallgroup'] in ('Every few months', 'Infrequently or never')))}",
-        "volunteer_few": lambda: f"Volunteer at least a few times a month: {pct(c(lambda r: r['volunteer'] in ('Every week', 'A few times/month')))}",
+        "growth_most": lambda: f"Growing significantly or a little: {pct(ch['1'] + ch['2'])}",
+        "growth_same": lambda: f"About the same: {pct(ch['3'])}",
+        "fading": lambda: f"Fading somewhat or a lot: {round(100 * (ch['4'] + ch['5']) / n)}%",
+        "attend_weekly": lambda: f"Every week: {pct(about['weekly'])}",
+        "attend_infrequent": lambda: f"Monthly or less: {pct(about['infrequent'])}",
+        "newcomers": lambda: f"Less than 1 year or 1–2 years: {pct(about['new'])}",
+        "long_tenure": lambda: f"11 or more years: {pct(about['long'])}",
+        "young_adults": lambda: f"Ages 16–29: {pct(about['young'])}",
+        "young_adults_few": lambda: f"Ages 16–29: {round(100 * about['young'] / n)}%",
+        "older": lambda: f"60 and older: {pct(about['older'])}",
+        "children": lambda: f"Any children at home: {pct(about['kids'])}",
+        "singles": lambda: f"Independent single or single in a relationship: {pct(about['single'])}",
+        "separated": lambda: f"Divorced or separated: {pct(about['separated'])}",
+        "minorities": lambda: f"Any choice other than White/Caucasian: {pct(about['minority'])}",
+        "no_small_group": lambda: f"Small group every few months or less: {pct(about['no_small_group'])}",
+        "volunteer_few": lambda: f"Volunteer at least a few times a month: {pct(about['volunteer'])}",
     }
     return m[key]() if key in m else None
 
 def render_facilitator(name, rows, sel):
-    full = [r for r in rows if r["stage"] >= 3 and r.get("full_form", True)]
+    full = totals(rows)["full"]
     w = []; add = w.append
     add(f"# {name}: Facilitator's Report\n")
     add("This report mirrors the church's Survey Review line by line. For each line it shows what it is based on, the key numbers and the page in the full church report where the church can see the same data.\n")

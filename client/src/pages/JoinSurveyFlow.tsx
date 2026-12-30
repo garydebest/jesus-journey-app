@@ -3,6 +3,7 @@ import { useRoute, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { MOVEMENT_CODE_MESSAGE, isMovementCode } from "@shared/movements";
 import { JJLogo } from "@/lib/logo";
 import { MaturityQuestion } from "./MaturityQuestion";
 import { ItemQuestion } from "./ItemQuestion";
@@ -54,7 +55,7 @@ function JoinSurveyContent({ code, isDemo }: { code: string; isDemo: boolean }) 
   const [screen, setScreen] = useState<Screen>(isDemo ? "intro" : "loading");
   const [state, setState] = useState<SurveyState>(emptyState());
   const [comment, setComment] = useState("");
-  const [meta, setMeta] = useState<{ waveLabel: string; churchName: string; campusName?: string } | null>(isDemo ? PARTICIPANT_DEMO_META : null);
+  const [meta, setMeta] = useState<{ waveLabel: string; churchName: string; campusName?: string; movementName?: string } | null>(isDemo ? PARTICIPANT_DEMO_META : null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [ethnicityPreset, setEthnicityPreset] = useState<EthnicityPreset>("international");
   // Honour-system reminder shown once a valid church code is accepted, before the first question.
@@ -79,7 +80,7 @@ function JoinSurveyContent({ code, isDemo }: { code: string; isDemo: boolean }) 
         const res = await apiRequest("GET", `/api/join/${encodeURIComponent(code)}`);
         const json = await res.json();
         if (!cancelled) {
-          setMeta({ waveLabel: json.waveLabel, churchName: json.churchName, campusName: json.campusName });
+          setMeta({ waveLabel: json.waveLabel, churchName: json.churchName, campusName: json.campusName, movementName: json.movementName });
           setScreen("intro");
         }
       } catch (err: any) {
@@ -164,10 +165,10 @@ function JoinSurveyContent({ code, isDemo }: { code: string; isDemo: boolean }) 
       <div className="min-h-screen flex items-center justify-center px-4 bg-background">
         <div className="max-w-md text-center space-y-4">
           <JJLogo className="h-12 w-20 mx-auto" />
-          <h1 className="text-lg font-semibold">Survey not found</h1>
+          <h1 className="text-lg font-semibold">{isMovementCode(code) ? "That's a movement code" : "Survey not found"}</h1>
           <p className="text-sm text-muted-foreground">
-            We couldn't find an active survey for the code "{code}". Please double-check the code with your church, or
-            it may have already closed.
+            {isMovementCode(code) ? MOVEMENT_CODE_MESSAGE : <>We couldn't find an active survey for the code "{code}". Please double-check the code with your church, or
+            it may have already closed.</>}
           </p>
           <Button variant="outline" onClick={() => setLocation("/")} data-testid="button-back-home">
             Back to home
@@ -215,6 +216,9 @@ function JoinSurveyContent({ code, isDemo }: { code: string; isDemo: boolean }) 
             No name is requested. Your survey answers are combined for reporting to church leadership.
             Optional written comments may appear separately, so please avoid identifying details.</>)}
           </p>
+          {meta?.movementName && <p className="text-sm text-muted-foreground leading-relaxed" data-testid="text-movement-notice">
+            Your church is taking part with {meta.movementName}. Combined totals from your church, and general themes from written comments, will also be included in the movement's overall report. Your church will not be named in the results, and no comments will be quoted.
+          </p>}
           {meta?.campusName && <p className="text-sm text-muted-foreground leading-relaxed">
             Your answers will be combined with others from your campus and from the whole church. Written comments may
             appear in the comments reports read by campus and senior leaders.

@@ -72,3 +72,7 @@ Thank you for participating.
 **Announcement:** Our whole church is taking part in Jesus Journey, and every campus has its own code. Ours is [Campus Code]. If you attend more than one campus, please use the code for the one you attend most often, and complete the survey only once.
 
 **Email:** Enter our [Campus Name] code: [Campus Code].
+
+#### If your church belongs to a movement
+
+Our church is taking part with other churches in [Movement name]. Our combined totals will be added to one overall movement report. No individual answers will be shared, and our church will not be named in the results.

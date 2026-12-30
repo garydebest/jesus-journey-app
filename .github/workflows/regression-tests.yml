@@ -71,6 +71,15 @@ jobs:
       - name: Multi-site purchase, campus codes, reports, access and refunds
         if: matrix.suite == 'full'
         run: npx --no-install tsx script/multi-site-qa.ts
+      - name: Movement sign-up, codes, running total, cycle ends, balances and refunds
+        if: matrix.suite == 'mixed'
+        run: npx --no-install tsx script/movement-qa.ts
+      - name: Movement running total and report rendering
+        if: matrix.suite == 'mixed'
+        working-directory: server/report-engine
+        run: |
+          python tests/test_movement_total.py
+          python tests/test_movement_report.py
       - name: Welcome email and unused-account cleanup
         if: matrix.suite == 'password'
         run: npx --no-install tsx script/unused-accounts-qa.ts

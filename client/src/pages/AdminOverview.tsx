@@ -395,6 +395,9 @@ export function AdminOverview() {
             </div>
           </div>
           <div className="flex gap-2">
+            {isOwner && <Button variant="outline" size="sm" onClick={() => setLocation("/admin/movements")} data-testid="button-admin-movements">
+              Movements
+            </Button>}
             <Button variant="outline" size="sm" onClick={() => setLocation("/admin/account")} data-testid="button-admin-account">
               My account
             </Button>

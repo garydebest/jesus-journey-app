@@ -1,4 +1,5 @@
 import type { SizeTier } from "@shared/schema";
+import type { MovementFees } from "@shared/movements";
 import { REGION_CURRENCY, type PricingRegion, type SupportedCurrency } from "./currency";
 
 // Approved Standard Plan prices (Gary, "Jesus Journey Pricing" sheet, October 6, 2026).
@@ -63,6 +64,15 @@ export const CAMPUS_FEES: Record<PricingRegion, { campus: number; debrief: numbe
   uk: { campus: 100, debrief: 100 },
   europe: { campus: 120, debrief: 120 },
   international: { campus: 200, debrief: 200 },
+};
+
+/** Movement fees (Gary, December 26, 2026): setup, then a balance by churches signed up (10, 25, 50, 100 or more). */
+export const MOVEMENT_FEES: Record<PricingRegion, MovementFees> = {
+  canada: { setup: 1250, balances: [700, 1700, 2700, 3700] },
+  usa: { setup: 1250, balances: [700, 1700, 2700, 3700] },
+  uk: { setup: 625, balances: [350, 850, 1350, 1850] },
+  europe: { setup: 750, balances: [420, 1020, 1620, 2220] },
+  international: { setup: 1250, balances: [700, 1700, 2700, 3700] },
 };
 
 export function publicPricingList(region: PricingRegion) {

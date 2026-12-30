@@ -2,6 +2,7 @@ import { CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PREPARE_CARDS } from "@/lib/dashboardContent";
 import { InfoCardView } from "./InfoCardView";
+import { ChurchMovementNotice } from "./ChurchMovementNotice";
 import { BookingButton } from "@/lib/booking";
 import { JOURNEY_RESOURCES, PREPARE_CHECKLIST } from "@/lib/journeyResources";
 import { ResourceLinks, Checklist } from "@/components/journey/ResourceLinks";
@@ -10,7 +11,8 @@ import type { WaveWithMeta } from "./PanelYourSurveys";
 
 const longDate = (d?: string | null) => d ? new Date(d.slice(0, 10) + "T12:00:00").toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" }) : "";
 
-export function PanelPrepare({ church, currentWave, isDemo = false, onOpenSettings }: {
+export function PanelPrepare({ church, currentWave, isDemo = false, onOpenSettings, token = null }: {
+  token?: string | null;
   church?: ChurchAccount | null; currentWave?: WaveWithMeta | null; isDemo?: boolean; onOpenSettings?: () => void;
 } = {}) {
   const active = !!currentWave && ["live", "prep", "closing_soon"].includes(currentWave.status);
@@ -23,6 +25,7 @@ export function PanelPrepare({ church, currentWave, isDemo = false, onOpenSettin
           Getting ready for the Jesus Journey Survey — the steps that make everything after this easier.
         </p>
       </div>
+      <ChurchMovementNotice token={token} isDemo={isDemo} />
       <div className="grid gap-4 md:grid-cols-2">
         <section className="rounded-lg border border-primary/30 bg-primary/5 p-5 space-y-3" aria-labelledby="orientation-heading" data-testid="prepare-orientation">
           <h2 id="orientation-heading" className="font-serif text-lg font-semibold">Required: Survey Orientation</h2>

@@ -526,7 +526,7 @@ export function ChurchDashboard() {
               onNavigate={navigateTo}
             />
           </TabsContent>
-          <TabsContent value="prepare" className="pt-6"><PanelPrepare church={church} currentWave={currentWave} isDemo={!!church.isDemo} onOpenSettings={() => setLocation("/settings")} /></TabsContent>
+          <TabsContent value="prepare" className="pt-6"><PanelPrepare token={token} church={church} currentWave={currentWave} isDemo={!!church.isDemo} onOpenSettings={() => setLocation("/settings")} /></TabsContent>
           <TabsContent value="collect" className="pt-6"><PanelCollect /></TabsContent>
           <TabsContent value="interpret" className="pt-6"><PanelInterpret latestReport={latestClosed} isDemo={!!church.isDemo} /></TabsContent>
           <TabsContent value="act" className="pt-6"><PanelAct latestReport={latestClosed} isDemo={!!church.isDemo} token={token} /></TabsContent>

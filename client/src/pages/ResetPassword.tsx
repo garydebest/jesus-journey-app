@@ -9,8 +9,9 @@ import { JJLogo } from "@/lib/logo";
 import { churchApiRequest } from "@/lib/churchAuth";
 import { friendlyError } from "@/lib/friendlyError";
 
-export function ResetPassword({ token }: { token: string }) {
+export function ResetPassword({ token, movement = false }: { token: string; movement?: boolean }) {
   const [, setLocation] = useLocation();
+  const signIn = movement ? "/movement/login" : "/church/login";
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -24,7 +25,7 @@ export function ResetPassword({ token }: { token: string }) {
     if (password !== confirm) return setError("The two passwords don't match.");
     setLoading(true);
     try {
-      await churchApiRequest(null, "POST", "/api/churches/reset-password", { token, password });
+      await churchApiRequest(null, "POST", movement ? "/api/movement/reset-password" : "/api/churches/reset-password", { token, password });
       setDone(true);
     } catch (err) {
       setError(friendlyError(err));
@@ -44,13 +45,13 @@ export function ResetPassword({ token }: { token: string }) {
         <Card>
           <CardHeader>
             <CardTitle className="text-lg">Choose a new password</CardTitle>
-            <CardDescription>{done ? "Your password has been changed." : "Enter a new password for your church account."}</CardDescription>
+            <CardDescription>{done ? "Your password has been changed." : `Enter a new password for your ${movement ? "movement" : "church"} account.`}</CardDescription>
           </CardHeader>
           <CardContent>
             {done ? (
               <div className="space-y-4" data-testid="reset-password-done">
                 <p className="text-sm text-muted-foreground">You can now sign in with your new password. For security, any other signed-in devices have been signed out.</p>
-                <Button className="w-full" onClick={() => setLocation("/church/login")} data-testid="button-reset-to-login">Sign in</Button>
+                <Button className="w-full" onClick={() => setLocation(signIn)} data-testid="button-reset-to-login">Sign in</Button>
               </div>
             ) : (
               <form onSubmit={handleSubmit} className="space-y-4" data-testid="form-reset-password">
@@ -72,7 +73,7 @@ export function ResetPassword({ token }: { token: string }) {
                   {loading ? "Saving..." : "Save new password"}
                 </Button>
                 <div className="text-center">
-                  <button type="button" className="text-sm text-primary underline underline-offset-2" onClick={() => setLocation("/church/login")} data-testid="link-reset-back">Back to sign in</button>
+                  <button type="button" className="text-sm text-primary underline underline-offset-2" onClick={() => setLocation(signIn)} data-testid="link-reset-back">Back to sign in</button>
                 </div>
               </form>
             )}

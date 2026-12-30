@@ -1,4 +1,5 @@
 import { Pool } from "pg";
+import { movementTablesSql } from "./movementTables";
 import { databaseSsl } from "./database-ssl";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { eq, desc, and, sql } from "drizzle-orm";
@@ -242,6 +243,8 @@ export function ensureBootstrapped(): Promise<void> {
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
       )`);
       await pool.query(`CREATE INDEX IF NOT EXISTS church_email_events_wave_idx ON church_email_events (wave_id)`);
+      // Movements and networks (December 2026).
+      await pool.query(movementTablesSql);
     })();
   }
   return bootstrapped;
@@ -260,7 +263,12 @@ export async function uniqueWaveCode(): Promise<string> {
   return code;
 }
 
-function genCode(len = 4): string {
+/** Cycle dates follow Gary's calendar day. */
+export function localToday(now = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Vancouver", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
+export function genCode(len = 4): string {
   const chars = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"; // no 0/O/1/I to avoid confusion
   let out = "";
   for (let i = 0; i < len; i++) out += chars[Math.floor(Math.random() * chars.length)];
@@ -519,6 +527,14 @@ export class DatabaseStorage implements IStorage {
         opensAt: plan.opensAt, closesAt: plan.closesAt, minSampleSize: plan.minSampleSize, status: "live",
         ...(wave.activatedAt ? {} : { activatedAt: new Date() }),
       }).where(eq(surveyWaves.id, waveId)).returning();
+      // Joining is settled at activation, before anyone answers, because participants are told on the opening screen.
+      if (wave.status === "not_started") {
+        await tx.execute(sql`INSERT INTO movement_surveys (wave_id, church_id, movement_id)
+          SELECT ${waveId}, mc.church_id, mc.movement_id FROM movement_churches mc
+          WHERE mc.church_id = ${churchId} AND mc.status = 'connected' AND EXISTS (SELECT 1 FROM movement_cycles c WHERE c.movement_id = mc.movement_id
+            AND ((c.status = 'open' AND c.ends_on >= ${localToday()}) OR (c.status = 'short' AND NOT c.extended)))
+          ON CONFLICT (wave_id) DO NOTHING`);
+      }
       const existing = await tx.select().from(surveyTimelinePhases).where(eq(surveyTimelinePhases.waveId, waveId));
       for (const phase of existing) {
         await tx.update(surveyTimelinePhases).set({ overrideDate: plan.overrides[phase.phaseKey] ?? null, updatedAt: new Date() })

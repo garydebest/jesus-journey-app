@@ -23,6 +23,8 @@ export function ChurchAuth({ initialMode = "login" }: { initialMode?: "login" | 
   const [phone, setPhone] = useState("");
   const [region, setRegion] = useState("");
   const [password, setPassword] = useState("");
+  // A movement's invitation link fills this in: #/church/signup?code=MOVE-XXXXXX
+  const [movementCode, setMovementCode] = useState(() => new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("code") ?? "");
   // Set when sign-up finds a church with the same name already on Jesus Journey.
   const [nameExists, setNameExists] = useState(false);
 
@@ -56,7 +58,7 @@ export function ChurchAuth({ initialMode = "login" }: { initialMode?: "login" | 
           throw new Error("Password must be at least 8 characters.");
         }
         try {
-          await signup({ name, primaryContactName: contactName, primaryContactEmail: email, primaryContactPhone: phone, region, password, confirmDifferentChurch: nameExists });
+          await signup({ name, primaryContactName: contactName, primaryContactEmail: email, primaryContactPhone: phone, region, password, confirmDifferentChurch: nameExists, movementCode: movementCode.trim() || undefined });
         } catch (err: any) {
           if (String(err?.message ?? "").includes("CHURCH_NAME_EXISTS")) { setNameExists(true); return; }
           throw err;
@@ -145,6 +147,13 @@ export function ChurchAuth({ initialMode = "login" }: { initialMode?: "login" | 
                   <Input id="phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="e.g. (604) 555-0132" data-testid="input-phone" />
                 </div>
               )}
+              {mode === "signup" && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="movement-code">Has your movement or network given you a code? (optional)</Label>
+                  <Input id="movement-code" value={movementCode} onChange={(e) => setMovementCode(e.target.value)} placeholder="MOVE-XXXXXX" autoCapitalize="characters" autoComplete="off" aria-describedby="movement-code-help" data-testid="input-movement-code" />
+                  <p id="movement-code-help" className="text-xs text-muted-foreground leading-relaxed">Enter it here. Your church will receive its own reports as usual. Your combined results will also be added, without your church's name, to your movement's overall report.</p>
+                </div>
+              )}
               {mode !== "forgot" && (
               <div className="space-y-1.5">
                 <div className="flex items-baseline justify-between gap-2">
@@ -201,6 +210,11 @@ export function ChurchAuth({ initialMode = "login" }: { initialMode?: "login" | 
         </Card>
 
         <div className="mt-6 text-center space-y-2">
+          <div>
+            <button className="text-sm text-muted-foreground underline underline-offset-2" onClick={() => setLocation("/movement/login")} data-testid="link-movement-login">
+              Leading a movement or network? Go to movement sign-in
+            </button>
+          </div>
           <div>
             <button
               className="text-sm text-muted-foreground underline underline-offset-2"

@@ -20,6 +20,9 @@ import { ChurchAuthProvider } from "@/lib/churchAuth";
 import { AdminAuthProvider } from "@/lib/adminAuth";
 import { Privacy } from "@/pages/Privacy";
 import { ResetPassword } from "@/pages/ResetPassword";
+import { MovementApp } from "@/pages/Movement";
+import { MovementConfirm } from "@/pages/MovementConfirm";
+import { AdminMovements } from "@/pages/AdminMovements";
 import { JoinTeam } from "@/pages/JoinTeam";
 
 function LandingRoute() {
@@ -39,6 +42,11 @@ function AppRouter() {
       <Route path="/church/reset/:token">{(params) => <ResetPassword token={params.token} />}</Route>
       <Route path="/church/join/:token">{(params) => <JoinTeam token={params.token} />}</Route>
       <Route path="/church/signup">{() => <ChurchAuth initialMode="signup" />}</Route>
+      <Route path="/church/movement/:token">{(params) => <MovementConfirm token={params.token} />}</Route>
+      <Route path="/movement">{() => <MovementApp />}</Route>
+      <Route path="/movement/login">{() => <MovementApp />}</Route>
+      <Route path="/movement/signup">{() => <MovementApp initialMode="signup" />}</Route>
+      <Route path="/movement/reset/:token">{(params) => <ResetPassword token={params.token} movement />}</Route>
       <Route path="/demo">{() => (
         <ChurchAuthProvider publicDemo>
           <ChurchDashboard />
@@ -49,6 +57,7 @@ function AppRouter() {
       <Route path="/admin/login" component={AdminLogin} />
       <Route path="/admin/reset/:token">{(params) => <AdminResetPassword token={params.token} />}</Route>
       <Route path="/admin/confirm-email/:token">{(params) => <AdminConfirmEmail token={params.token} />}</Route>
+      <Route path="/admin/movements" component={AdminMovements} />
       <Route path="/admin/account" component={AdminAccount} />
       <Route path="/admin" component={AdminOverview} />
       <Route component={NotFound} />

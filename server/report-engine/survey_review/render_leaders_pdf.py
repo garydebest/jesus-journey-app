@@ -70,7 +70,7 @@ def church_pdf(path, name, sel, B, L, LD):
 
 
 def facilitator_pdf(path, name, rows, sel, B, L, LD):
-    full = [r for r in rows if r["stage"] >= 3 and r.get("full_form", True)]
+    rows = B.totals(rows); full = rows["full"]
     s = [P(FAC_TITLE, H1), P(E(name), SUBT),
          P(E("This report mirrors the church's Core Leaders Review line by line. For each line it shows what it is based on and the key numbers. "
              "It covers only the responses that came in through the leader code, before the whole church was invited. There are no page references because the full church report does not exist yet."), BODY), Spacer(1, 4),

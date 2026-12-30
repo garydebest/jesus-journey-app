@@ -260,11 +260,9 @@ def _simple_lemma(word):
     return word
 
 
-def analyse_comments(comments, church_name=""):
-    """Return {"terms": [...], "comment_count": n, "min_count": k}.
-
-    Each term: {"label", "category", "count"} where count is the number of
-    separate comments that mention the theme (once per comment)."""
+def _theme_counts(comments, church_name=""):
+    """How many comments mention each theme (once per comment), plus what the
+    word search below needs."""
     counts, categories, first_seen = {}, {}, {}
     covered_spans_by_comment = []
     order = 0
@@ -303,7 +301,36 @@ def analyse_comments(comments, church_name=""):
                 first_seen[label] = order
                 order += 1
         covered_spans_by_comment.append((text, covered))
+    return counts, categories, first_seen, covered_spans_by_comment
 
+
+def theme_totals(comments, church_name=""):
+    """{theme label: number of comments} for a movement's running total. Labels
+    come only from the fixed theme list above, so no words anyone wrote are kept."""
+    return dict(sorted(_theme_counts(comments, church_name)[0].items()))
+
+
+def analyse_totals(counts, comment_count):
+    """The same result as analyse_comments, from added-together theme counts.
+    Recurring words outside the theme list are never included."""
+    if comment_count < MIN_COMMENT_POOL:
+        return {"terms": [], "comment_count": comment_count, "min_count": 1, "omitted": 0}
+    categories = {}
+    for _, cat, _, appr_label, req_label in _COMPILED:
+        categories.setdefault(req_label, cat)
+        if appr_label:
+            categories[appr_label] = APPRECIATION
+    min_count = max(1, comment_count // 50)
+    terms = [{"label": label, "category": categories[label], "count": c} for label, c in counts.items() if c >= min_count]
+    return _finish(terms, {}, comment_count, min_count)
+
+
+def analyse_comments(comments, church_name=""):
+    """Return {"terms": [...], "comment_count": n, "min_count": k}.
+
+    Each term: {"label", "category", "count"} where count is the number of
+    separate comments that mention the theme (once per comment)."""
+    counts, categories, first_seen, covered_spans_by_comment = _theme_counts(comments, church_name)
     n = len(comments)
     min_count = max(1, n // 50)
     terms = [
@@ -335,7 +362,10 @@ def analyse_comments(comments, church_name=""):
         key=lambda wc: (-wc[1], wc[0]))[:8]
     for w, c in extras:
         terms.append({"label": w.capitalize(), "category": OTHER, "count": c})
+    return _finish(terms, first_seen, n, min_count)
 
+
+def _finish(terms, first_seen, n, min_count):
     terms.sort(key=lambda t: (-t["count"], first_seen.get(t["label"], 999), t["label"]))
     # Keep the picture readable, but never let the cap silently remove every
     # appreciation: what is already helping matters as much as what is asked.
@@ -545,9 +575,10 @@ def _page_table(c, church_name, report_date, analysis):
     chrome.draw_bullet_block(c, MARGIN, y, method, PAGE_W - 2 * MARGIN, size=9.6, leading=13, gap=6)
 
 
-def build_wordcloud_pdf(out_path, church_name, report_date, comments):
-    analysis = analyse_comments(comments, church_name) if len(comments) >= MIN_COMMENT_POOL else {
-        "terms": [], "comment_count": len(comments), "min_count": 1}
+def build_wordcloud_pdf(out_path, church_name, report_date, comments, analysis=None):
+    if analysis is None:
+        analysis = analyse_comments(comments, church_name) if len(comments) >= MIN_COMMENT_POOL else {
+            "terms": [], "comment_count": len(comments), "min_count": 1}
     c = canvas.Canvas(out_path, pagesize=letter)
     c.setTitle(f"Comments Wordcloud \u2014 {church_name}")
     c.setAuthor("Jesus Journey Survey")

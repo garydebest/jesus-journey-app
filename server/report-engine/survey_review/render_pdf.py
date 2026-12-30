@@ -146,7 +146,7 @@ def church_pdf(path, name, sel, B, L):
     d = doc(path, f"{name}: Survey Review"); d.build(s, onFirstPage=footer(f"{name}  \u2022  Survey Review"), onLaterPages=footer(f"{name}  \u2022  Survey Review"))
 
 def facilitator_pdf(path, name, rows, sel, B, L, leaders_section=None):
-    full = [r for r in rows if r["stage"] >= 3 and r.get("full_form", True)]
+    rows = B.totals(rows); full = rows["full"]
     s = [P("Facilitator's Report", H1), P(E(name), SUBT),
          P(E("This report mirrors the church's Survey Review line by line. For each line it shows what it is based on, the key numbers and the page in the full church report where the church can see the same data." if B.PAGES else "This report mirrors the church's Survey Review line by line. For each line it shows what it is based on and the key numbers. This church received the combined short-form and full-survey report, so there are no page references."), BODY), Spacer(1, 4),
          P(E("Reading the numbers: the full church report shows the percentage answering Always or Most of the time true, by stage, and so does this report. A statement qualifies as a strength when at least 75% of believers answer Always or Mostly true, and as an opportunity when fewer than 60% do. Among qualifying statements, lines are chosen and ordered by comparing each with the church's average for statements of the same kind."), SMALL), Spacer(1, 6)]
