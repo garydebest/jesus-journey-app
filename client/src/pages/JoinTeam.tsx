@@ -64,7 +64,7 @@ export function JoinTeam({ token: inviteToken }: { token: string }) {
               <CardContent className="space-y-4" data-testid="join-invalid">
                 <ul className="text-sm text-muted-foreground list-disc pl-4 space-y-1.5">
                   <li><span className="text-foreground">Already chose your password?</span> Sign in with the email your invite was sent to.</li>
-                  <li><span className="text-foreground">Not yet?</span> Ask your account holder to select Resend invite under Settings → Team, or use Forgot password on the sign-in page and we'll send a fresh invite.</li>
+                  <li><span className="text-foreground">Not yet?</span> Ask your account holder, the person who created the church account, to sign in, choose Settings at the top right, scroll to Team and select Resend invite, or use Forgot password on the sign-in page and we'll send a fresh invite.</li>
                 </ul>
                 <p className="text-sm text-muted-foreground">Please don't create a new church account; your church already has one.</p>
                 <Button className="w-full" onClick={() => setLocation("/church/login")} data-testid="button-join-to-login">Go to sign in</Button>

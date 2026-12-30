@@ -76,7 +76,7 @@ To join:
 
 1. Go to ${m.invitationUrl}
 2. Create your church account. Check that our movement code, ${m.code}, is filled in.
-3. Choose your survey size and pay.
+3. Choose your survey size and pay. For the size, use your average attendance aged 16 and older, plus 50%. For example, 100 becomes 150.
 4. Close your survey by ${longDate(m.endsOn)}.
 
 If your church already has a Jesus Journey account, please reply to this email instead of signing up again.

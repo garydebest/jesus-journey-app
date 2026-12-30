@@ -813,6 +813,7 @@ export function AdminOverview() {
               )}
               {token && detailWaveEntry.campuses && (
                 <CampusesCard key={`campuses-${detailWaveEntry.wave.id}`} token={token} waveId={detailWaveEntry.wave.id} currency={detailWaveEntry.wave.currency} campuses={detailWaveEntry.campuses}
+                  facilitatorName={myRole === "owner" ? facilitators.find((f) => f.id === detailChurch?.assignedAdminId && f.id !== myAdminId)?.name : null}
                   onChanged={(campuses) => {
                     const merged = { ...detailWaveEntry, campuses };
                     setDetailWaveEntry(merged);

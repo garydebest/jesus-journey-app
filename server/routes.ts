@@ -1734,7 +1734,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
       await sendCampusPdf(res, String(req.params.id), String(req.params.campusId), kind, "attachment");
     });
   }
-  const campusDebriefSchema = z.object({ bookedAt: calendarDate.nullable().optional(), completed: z.boolean().optional() });
+  const campusDebriefSchema = z.object({ bookedAt: calendarDate.nullable().optional(), completed: z.boolean().optional(), ledByOwner: z.boolean().optional() });
   app.patch("/api/admin/waves/:id/campuses/:campusId/debrief", requireAdminAuth, async (req, res) => {
     const wave = await storage.getWaveById(String(req.params.id));
     const site = wave ? await multiSite.getWaveCampus(wave.id, String(req.params.campusId)) : undefined;
@@ -1744,10 +1744,23 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     if (site.debriefFeeCents <= 0) return res.status(409).json({ message: "This campus did not buy a campus debrief." });
     if (wave.status === "closed" && site.reportStatus !== "reported") return res.status(409).json({ message: "This campus has no report of its own, so there is no campus debrief." });
     if (parsed.data.completed && wave.status !== "closed") return res.status(409).json({ message: "The campus debrief follows survey closure." });
-    await multiSite.updateCampusDebrief(site.id, {
+    // The payout is recorded first, as for main debriefs, and taken back if the change cannot be saved.
+    const completing = parsed.data.completed === true && !site.debriefCompletedAt, undoing = parsed.data.completed === false && !!site.debriefCompletedAt;
+    try {
+      if (completing && !(parsed.data.ledByOwner && isOwner((req as AdminRequest).admin))) {
+        const church = await storage.getChurchById(wave.churchId);
+        if (church) await payouts.recordEarning(wave, church, site);
+      }
+      if (undoing) await payouts.withdrawEarning(payouts.campusItemId(site));
+    } catch (err) {
+      if (err instanceof payouts.PayoutError) return res.status(err.status).json({ message: err.message });
+      throw err;
+    }
+    const save = multiSite.updateCampusDebrief(site.id, {
       ...(parsed.data.bookedAt !== undefined ? { debriefBookedAt: parsed.data.bookedAt } : {}),
       ...(parsed.data.completed !== undefined ? { debriefCompletedAt: parsed.data.completed ? site.debriefCompletedAt ?? new Date() : null } : {}),
     });
+    try { await save; } catch (err) { if (completing) await payouts.withdrawEarning(payouts.campusItemId(site)); throw err; }
     res.json({ ok: true });
   });
   app.post("/api/admin/waves/:id/campuses/:campusId/refund", requireAdminAuth, requireAdminOwner, async (req, res) => {

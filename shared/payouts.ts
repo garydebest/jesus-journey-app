@@ -8,6 +8,8 @@ export const trainingPrice = (fees: TrainingFees, people: number) => fees.base +
 
 /** What Gary pays a facilitator of his own for one church, in Canadian dollars. */
 export const FACILITATOR_FEE_CENTS = 30000;
+/** What Gary pays for leading one paid campus debrief (December 29, 2026). */
+export const CAMPUS_DEBRIEF_FEE_CENTS = 20000;
 
 /** Gary's business address is in British Columbia, so a registered supplier charges 5% GST. */
 export const GST_RATE = 0.05;

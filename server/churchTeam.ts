@@ -207,7 +207,7 @@ export async function addMember(church: Church, input: { name: string; email: st
     if (existing.filter((m) => m.campusId === campusId).length >= MAX_LEADERS_PER_CAMPUS) throw new TeamError(`A campus can have up to ${MAX_LEADERS_PER_CAMPUS} campus leaders. Remove one first.`);
   } else if (existing.filter((m) => !m.campusId).length >= MAX_TEAM_MEMBERS) throw new TeamError(`A church can have up to ${MAX_TEAM_MEMBERS} team members besides the account holder. Remove someone first.`);
   if (await emailInUse(email)) {
-    throw new TeamError("That email already signs in to a Jesus Journey account. If it is a separate account they created by mistake, contact support@jesusjourney.life and we'll sort it out.", 409);
+    throw new TeamError("That email already signs in to a Jesus Journey account. If it is a separate account they created by mistake, contact admin@jesusjourney.life and we'll sort it out.", 409);
   }
   const id = randomUUID();
   const { rows } = await pool.query(

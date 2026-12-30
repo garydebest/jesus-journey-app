@@ -8,7 +8,7 @@ import type { CampusMeta } from "@/components/dashboard/Campuses";
 export type AdminCampus = CampusMeta & { hasSurveyReviewPdf: boolean; hasFacilitatorPdf: boolean; refundDueCents?: number; refundedCents?: number | null };
 const FILES = [["report.pdf", "Campus Report", "hasReportPdf"], ["comments-report.pdf", "Comments", "hasCommentsReportPdf"], ["comments-wordcloud.pdf", "Wordcloud", "hasCommentsReportPdf"], ["survey-review.pdf", "Survey Review", "hasSurveyReviewPdf"], ["facilitator.pdf", "Facilitator's Report", "hasFacilitatorPdf"]] as const;
 
-export function CampusesCard({ token, waveId, currency, campuses, onChanged }: { token: string; waveId: string; currency?: string | null; campuses: AdminCampus[]; onChanged: (list: AdminCampus[]) => void }) {
+export function CampusesCard({ token, waveId, currency, campuses, facilitatorName, onChanged }: { /** Who else could have led it. Set only for the owner. */ facilitatorName?: string | null; token: string; waveId: string; currency?: string | null; campuses: AdminCampus[]; onChanged: (list: AdminCampus[]) => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
@@ -27,7 +27,7 @@ export function CampusesCard({ token, waveId, currency, campuses, onChanged }: {
     const a = document.createElement("a");
     a.href = url; a.download = `${c.name.replace(/[^\w-]+/g, "-")}-${file}`; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
   });
-  const debrief = (c: AdminCampus, body: { bookedAt?: string | null; completed?: boolean }) => run(c.id, async () => {
+  const debrief = (c: AdminCampus, body: { bookedAt?: string | null; completed?: boolean; ledByOwner?: boolean }) => run(c.id, async () => {
     await adminApiRequest(token, "PATCH", `${base(c.id)}/debrief`, body);
     update(c.id, { ...(body.bookedAt !== undefined ? { debriefBookedAt: body.bookedAt } : {}), ...(body.completed !== undefined ? { debriefCompletedAt: body.completed ? new Date().toISOString() : null } : {}) });
   });
@@ -46,7 +46,10 @@ export function CampusesCard({ token, waveId, currency, campuses, onChanged }: {
       {c.debriefPurchased && (!c.reportStatus || c.reportStatus === "reported") && <div className="flex flex-wrap items-center gap-2">
         <label className="text-xs" htmlFor={`campus-debrief-${c.id}`}>Campus debrief</label>
         <Input id={`campus-debrief-${c.id}`} type="date" className="h-8 w-40" value={c.debriefBookedAt ?? ""} disabled={!!busy} onChange={(e) => debrief(c, { bookedAt: e.target.value || null })} />
-        <Button size="sm" variant="outline" disabled={!!busy || !c.reportStatus} onClick={() => debrief(c, { completed: !c.debriefCompletedAt })}>{c.debriefCompletedAt ? "Completed · undo" : "Mark completed"}</Button></div>}
+        {facilitatorName && !c.debriefCompletedAt ? <>
+          <Button size="sm" variant="outline" disabled={!!busy || !c.reportStatus} onClick={() => debrief(c, { completed: true })}>Completed by {facilitatorName}</Button>
+          <Button size="sm" variant="outline" disabled={!!busy || !c.reportStatus} onClick={() => debrief(c, { completed: true, ledByOwner: true })}>Completed by me</Button>
+        </> : <Button size="sm" variant="outline" disabled={!!busy || !c.reportStatus} onClick={() => debrief(c, { completed: !c.debriefCompletedAt })}>{c.debriefCompletedAt ? "Completed · undo" : "Mark completed"}</Button>}</div>}
       {!!c.refundDueCents && <div className="flex flex-wrap items-center gap-2"><span className="text-xs">Refund due: {money(c.refundDueCents)} plus tax</span>
         {confirm === c.id ? <><Button size="sm" variant="destructive" disabled={!!busy} onClick={() => refund(c)}>{busy === c.id ? "Refunding…" : "Confirm refund to card"}</Button><Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>Cancel</Button></>
           : <Button size="sm" variant="outline" disabled={!!busy} onClick={() => setConfirm(c.id)} data-testid={`button-campus-refund-${c.name}`}>Refund</Button>}</div>}

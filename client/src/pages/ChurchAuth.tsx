@@ -100,14 +100,14 @@ export function ChurchAuth({ initialMode = "login" }: { initialMode?: "login" | 
                 <p className="font-medium">Joining your church's account?</p>
                 <ul className="space-y-1.5 text-muted-foreground list-disc pl-4">
                   <li><span className="text-foreground">Invited by email?</span> Open the invite from Jesus Journey and choose your password there first. Then sign in here with that email.</li>
-                  <li><span className="text-foreground">Your church already has an account?</span> Please don't create a new one. Ask your account holder (usually the person who purchased the survey) to add you under <span className="text-foreground">Settings → Team</span>.</li>
+                  <li><span className="text-foreground">Your church already has an account?</span> Please don't create a new one. Ask your account holder, the person who created the account, to add you. After signing in, they choose <span className="text-foreground">Settings</span> at the top right, then scroll to <span className="text-foreground">Team</span>.</li>
                 </ul>
               </div>
             )}
             {mode === "signup" && !nameExists && (
               <Alert className="mb-5" data-testid="signup-existing-church-note">
                 <AlertDescription>
-                  <span className="font-medium">Is your church already on Jesus Journey?</span> Don't create a second account. Ask your account holder to add you under Settings → Team, and you'll get an invite email with your own sign-in.
+                  <span className="font-medium">Is your church already on Jesus Journey?</span> Don't create a second account. Ask your account holder, the person who created it, to add you. After signing in, they choose Settings at the top right, then scroll to Team. You'll get an invite email with your own sign-in.
                 </AlertDescription>
               </Alert>
             )}
@@ -115,7 +115,7 @@ export function ChurchAuth({ initialMode = "login" }: { initialMode?: "login" | 
               <Alert className="mb-5 border-amber-500/60 bg-amber-50 dark:bg-amber-950/30" data-testid="alert-church-name-exists">
                 <AlertDescription className="space-y-2">
                   <p className="font-medium">A church named “{name}” already has a Jesus Journey account.</p>
-                  <p>If you're part of that church, please don't create a new account. Ask your account holder to add you under Settings → Team. If you're not sure who that is, write to support@jesusjourney.life and we'll connect you.</p>
+                  <p>If you're part of that church, please don't create a new account. Ask your account holder, the person who created it, to add you: after signing in, they choose Settings at the top right, then scroll to Team. If you're not sure who that is, write to admin@jesusjourney.life and we'll connect you.</p>
                   <p>If this really is a different church, select Create account again to continue.</p>
                 </AlertDescription>
               </Alert>
