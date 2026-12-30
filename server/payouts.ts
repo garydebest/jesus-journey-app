@@ -260,9 +260,9 @@ export async function recordPaid(id: string, cadCents: number | null) {
 // ---- Daily run -----------------------------------------------------------------------
 const WAIT_UNTIL_DAY = 7;
 /** Daily. A batch is drafted once every invoice is confirmed, or from the 7th with those that are. `now` is Gary's button. */
-export async function runPayoutSweep(now = false): Promise<{ drafted: number; errors: string[] }> {
+export async function runPayoutSweep(now = false, today = localToday()): Promise<{ drafted: number; errors: string[] }> {
   const result = await withLock("payouts", async () => {
-    const errors: string[] = [], today = localToday();
+    const errors: string[] = [];
     let drafted = 0;
     const step = async (name: string, fn: () => Promise<unknown>) => {
       try { await fn(); } catch (err: any) {

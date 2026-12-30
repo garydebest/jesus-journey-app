@@ -74,6 +74,9 @@ jobs:
       - name: Movement sign-up, codes, running total, cycle ends, balances and refunds
         if: matrix.suite == 'mixed'
         run: npx --no-install tsx script/movement-qa.ts
+      - name: Facilitator training, monthly invoices and Wise batches
+        if: matrix.suite == 'mixed'
+        run: npx --no-install tsx script/payout-qa.ts
       - name: Movement running total and report rendering
         if: matrix.suite == 'mixed'
         working-directory: server/report-engine

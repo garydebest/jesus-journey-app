@@ -394,9 +394,12 @@ export function AdminOverview() {
               <div className="text-xs text-muted-foreground">{isOwner ? "All churches, contacts, and surveys" : "Churches assigned to you"}</div>
             </div>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             {isOwner && <Button variant="outline" size="sm" onClick={() => setLocation("/admin/movements")} data-testid="button-admin-movements">
               Movements
+            </Button>}
+            {isOwner && <Button variant="outline" size="sm" onClick={() => setLocation("/admin/payouts")} data-testid="button-admin-payouts">
+              Payouts
             </Button>}
             <Button variant="outline" size="sm" onClick={() => setLocation("/admin/account")} data-testid="button-admin-account">
               My account

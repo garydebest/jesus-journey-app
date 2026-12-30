@@ -10,8 +10,9 @@ import { JJLogo, JJBrandLockup } from "@/lib/logo";
 import { requestWithRetry, responseError } from "@/lib/apiTransport";
 import { JOURNEY_RESOURCES } from "@/lib/journeyResources";
 import { friendlyError } from "@/lib/friendlyError";
-import { CHURCH_STATUS, CYCLE_STATUS, balanceRows, cycleDates, money, openInTab } from "@/lib/movementText";
+import { CHURCH_STATUS, CYCLE_STATUS, INVOICE_STATUS, balanceRows, cycleDates, money, openInTab } from "@/lib/movementText";
 import { countryOptions, cycleEnd, longDate, type CycleView, type MovementFees, type MovementView } from "@shared/movements";
+import { TRAINING_MAX_PEOPLE, monthName, trainingPrice, type TrainingView } from "@shared/payouts";
 
 const API_BASE = "__PORT_5000__".startsWith("__") ? "" : "__PORT_5000__";
 class SignedOut extends Error {}
@@ -34,7 +35,7 @@ export function MovementApp({ initialMode = "login" }: { initialMode?: Mode }) {
   // Held in memory only, like church and Admin sign-ins.
   const [token, setToken] = useState<string | null>(null), [mode, setMode] = useState<Mode>(initialMode), [notice, setNotice] = useState<string | null>(() => {
     const c = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("checkout");
-    return c === "success" ? "Thank you. Sign in to see your movement code." : c === "cancelled" ? "No payment was taken. Sign in to try again when you are ready." : null;
+    return c === "training" ? "Thank you. Your training is paid for, and we will write to you to arrange a date." : c === "success" ? "Thank you. Sign in to see your movement code." : c === "cancelled" ? "No payment was taken. Sign in to try again when you are ready." : null;
   });
   if (token) return <Dashboard token={token} onSignedOut={(message) => { setToken(null); setMode("login"); setNotice(message ?? null); }} />;
   return <Auth key={mode} mode={mode} notice={notice} setMode={(m) => { setMode(m); setNotice(null); }} onToken={setToken} />;
@@ -174,6 +175,8 @@ function Dashboard({ token, onSignedOut }: { token: string; onSignedOut: (messag
             {c.removable && <Button variant="ghost" size="sm" disabled={!!busy} aria-label={`Remove ${c.name}`} onClick={() => { if (window.confirm(`Remove ${c.name} from your movement? Its account and its own survey are not affected.`)) void run("remove", () => api(token, "DELETE", `/api/movement/churches/${c.churchId}`)); }}>Remove</Button>}
           </li>)}</ul></CardContent>}</Card>}
 
+        {view.code && view.training && <TrainingCard t={view.training} currency={view.currency} busy={!!busy} onPay={(people) => run("training", async () => { const { checkoutUrl } = await api(token, "POST", "/api/movement/training", { people }); if (checkoutUrl) window.location.href = checkoutUrl; })} />}
+
         <Card><CardHeader><CardTitle className="text-lg">Leading Jesus Journey across your movement</CardTitle></CardHeader><CardContent className="space-y-4 text-sm leading-relaxed">
           <ol className="list-decimal pl-5 space-y-2">
             <li><strong>Choose your churches.</strong> You need at least three to finish.</li>
@@ -192,6 +195,20 @@ function Dashboard({ token, onSignedOut }: { token: string; onSignedOut: (messag
       </main>
     </div>
   );
+}
+
+function TrainingCard({ t, currency, busy, onPay }: { t: TrainingView; currency: string; busy: boolean; onPay: (people: number) => void }) {
+  const [people, setPeople] = useState(2), waiting = t.sessions.find((s) => !s.heldOn), fee = (n: number) => money(n * 100, currency);
+  return <Card data-testid="card-training"><CardHeader><CardTitle className="text-lg">Your own facilitators</CardTitle><CardDescription>Optional. We can provide the facilitator for each church, or you can provide your own.</CardDescription></CardHeader>
+    <CardContent className="space-y-4 text-sm leading-relaxed">
+      <p>We train your facilitators in one three-hour online group session. It costs {fee(t.fees.base)} for up to two people and {fee(t.fees.extra)} for each additional person. We then pay your movement {fee(t.fees.credit)} for each church they serve, in the month after its debrief is completed.</p>
+      <p className="text-muted-foreground">Each facilitator signs a confidentiality agreement and must not serve a church whose pastor they supervise. Any church may ask for someone from outside the movement.</p>
+      {t.facilitators.length > 0 && <p><strong>Trained:</strong> {t.facilitators.map((f) => f.name).join(", ")}</p>}
+      {waiting ? <p>Training for {waiting.people} {waiting.people === 1 ? "person" : "people"} is paid. We will write to you to arrange the date.</p> :
+        <div className="flex flex-wrap items-center gap-3"><label className="flex items-center gap-2">People <select className="h-10 rounded-md border border-input bg-background px-3 text-base md:text-sm" value={people} onChange={(e) => setPeople(Number(e.target.value))} data-testid="select-training-people">{Array.from({ length: TRAINING_MAX_PEOPLE }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}</select></label>
+          <Button variant="outline" disabled={busy} onClick={() => onPay(people)} data-testid="button-pay-training">Pay {fee(trainingPrice(t.fees, people))} plus any tax</Button></div>}
+      {t.credits.length > 0 && <table className="w-full"><caption className="text-left font-medium pb-1">Payments to your movement</caption><tbody>{t.credits.map((c) => <tr key={c.month} className="border-t"><th scope="row" className="py-1.5 text-left font-normal">{monthName(c.month)}</th><td>{c.status === "draft" ? "Check your email to confirm" : c.status === "paid" ? INVOICE_STATUS.paid : "Being processed"}</td><td className="text-right">{money(c.totalCents, c.currency)}</td></tr>)}</tbody></table>}
+    </CardContent></Card>;
 }
 
 function CycleCard({ c, view, busy, onPay, onExtend, onRefund, onPdf }: { c: CycleView; view: MovementView; busy: string | null; onPay: () => void; onExtend: () => void; onRefund: () => void; onPdf: (kind: "report" | "review" | "themes") => void }) {

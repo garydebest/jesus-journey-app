@@ -8,6 +8,7 @@ import { adminApiRequest, useAdminAuth } from "@/lib/adminAuth";
 import { friendlyError } from "@/lib/friendlyError";
 import { CHURCH_STATUS, CYCLE_STATUS, cycleDates, money, openInTab } from "@/lib/movementText";
 import { longDate, type CycleView, type MovementView } from "@shared/movements";
+import type { TrainingView } from "@shared/payouts";
 
 type AdminMovement = MovementView & { facilitatorId: string | null; reportSaved: Record<string, boolean> };
 interface Option { id: string; name: string }
@@ -57,6 +58,7 @@ export function AdminMovements() {
                 {c.removable && <Button variant="ghost" size="sm" disabled={busy} aria-label={`Remove ${c.name}`} onClick={() => run("DELETE", `/api/admin/movements/${m.id}/churches/${c.churchId}`, undefined, `Remove ${c.name} from ${m.name}?`)}>Remove</Button>}</span></li>)}</ul> : <p className="text-muted-foreground">No churches yet.</p>}
             {m.cycles.some((c) => c.status === "open") && <AddChurch options={churches.filter((c) => !taken.has(c.id) && !m.churches.some((x) => x.churchId === c.id))} busy={busy} onAdd={(id) => run("POST", `/api/admin/movements/${m.id}/churches`, { churchId: id })} />}
           </section>
+          {m.training && m.code && <AdminTraining t={m.training} url={`/api/admin/movements/${m.id}`} name={m.name} options={facilitators} busy={busy} run={run} />}
         </CardContent></Card>)}
     </main></div>;
 }
@@ -65,6 +67,19 @@ function AddChurch({ options, busy, onAdd }: { options: Option[]; busy: boolean;
   const [id, setId] = useState("");
   return <div className="space-y-1 pt-2"><div className="flex flex-wrap gap-2"><select aria-label="Existing church to connect" className={selectClass} value={id} onChange={(e) => setId(e.target.value)}><option value="">Choose an existing church</option>{options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select>
     <Button size="sm" disabled={!id || busy} onClick={() => { onAdd(id); setId(""); }}>Send confirmation email</Button></div><p className="text-xs text-muted-foreground">The church is connected only after its account holder confirms.</p></div>;
+}
+
+function AdminTraining({ t, url, name, options, busy, run }: { t: TrainingView; url: string; name: string; options: Option[]; busy: boolean; run: (method: string, url: string, body?: unknown, ask?: string) => void }) {
+  const [id, setId] = useState(""), [ready, setReady] = useState(false), [day, setDay] = useState("");
+  return <section className="space-y-3"><h2 className="font-semibold">Movement's own facilitators</h2>
+    {t.sessions.map((s) => <div key={s.id} className="flex flex-wrap items-center gap-2"><span>Training for {s.people} paid {longDate(s.paidAt.slice(0, 10))}{s.heldOn && `, held ${longDate(s.heldOn)}`}.</span>
+      {s.heldOn ? <Button variant="ghost" size="sm" disabled={busy} onClick={() => run("PATCH", `${url}/trainings/${s.id}`, { heldOn: null })}>Undo</Button> : <><input type="date" aria-label="Date the training was held" className={selectClass} value={day} onChange={(e) => setDay(e.target.value)} /><Button variant="outline" size="sm" disabled={busy || !day} onClick={() => run("PATCH", `${url}/trainings/${s.id}`, { heldOn: day })}>Record session as held</Button></>}</div>)}
+    {t.facilitators.length > 0 && <ul className="divide-y">{t.facilitators.map((f) => <li key={f.id} className="py-2 flex items-center justify-between gap-2"><span>{f.name}</span><Button variant="ghost" size="sm" disabled={busy} aria-label={`Remove ${f.name}`} onClick={() => run("DELETE", `${url}/facilitators/${f.id}`, undefined, `Remove ${f.name} as a facilitator provided by ${name}? Future debriefs will count as your own facilitator's, at $300 each. Reassign their churches if needed.`)}>Remove</Button></li>)}</ul>}
+    <div className="flex flex-wrap items-center gap-3"><select aria-label="Facilitator provided by the movement" className={selectClass} value={id} onChange={(e) => setId(e.target.value)}><option value="">Choose a facilitator</option>{options.filter((o) => !t.facilitators.some((f) => f.id === o.id)).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select>
+      <label className="flex items-center gap-2"><input type="checkbox" checked={ready} onChange={(e) => setReady(e.target.checked)} /> Trained, and confidentiality agreement signed</label>
+      <Button size="sm" disabled={busy || !id || !ready} onClick={() => { run("POST", `${url}/facilitators`, { adminId: id }); setId(""); setReady(false); }}>Add</Button></div>
+    <p className="text-xs text-muted-foreground">Invite the person from My account first. For their churches, the movement is paid instead of the facilitator.</p>
+  </section>;
 }
 
 function AdminCycle({ c, saved, busy, run, onPdf }: { c: CycleView; saved: boolean; busy: boolean; run: (method: string, url: string, body?: unknown, ask?: string) => void; onPdf: (kind: string) => void }) {

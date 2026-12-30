@@ -17,4 +17,10 @@ Each church takes its own survey and receives its own reports. At the end of the
 - Churches will not be compared or named in the results.
 - Once a church closes its survey, its totals cannot be removed from that cycle.
 
+**If you provide your own facilitators (optional)**
+
+- Pay for training on your dashboard. It is one three-hour online group session, and the price covers two people, with a charge for each additional person.
+- Each facilitator signs a confidentiality agreement and must not serve a church whose pastor they supervise. A church may ask for someone from outside the movement.
+- We pay your movement a set amount for each church they serve. In the month after a debrief is completed, we email you an invoice to check and confirm.
+
 Please keep your movement code for church leaders. Participants use their own church’s code.

@@ -22,6 +22,8 @@ import { Privacy } from "@/pages/Privacy";
 import { ResetPassword } from "@/pages/ResetPassword";
 import { MovementApp } from "@/pages/Movement";
 import { MovementConfirm } from "@/pages/MovementConfirm";
+import { AdminPayouts } from "@/pages/AdminPayouts";
+import { PayoutInvoice } from "@/pages/PayoutInvoice";
 import { AdminMovements } from "@/pages/AdminMovements";
 import { JoinTeam } from "@/pages/JoinTeam";
 
@@ -57,6 +59,8 @@ function AppRouter() {
       <Route path="/admin/login" component={AdminLogin} />
       <Route path="/admin/reset/:token">{(params) => <AdminResetPassword token={params.token} />}</Route>
       <Route path="/admin/confirm-email/:token">{(params) => <AdminConfirmEmail token={params.token} />}</Route>
+      <Route path="/payout/:token">{(params) => <PayoutInvoice token={params.token} />}</Route>
+      <Route path="/admin/payouts" component={AdminPayouts} />
       <Route path="/admin/movements" component={AdminMovements} />
       <Route path="/admin/account" component={AdminAccount} />
       <Route path="/admin" component={AdminOverview} />
