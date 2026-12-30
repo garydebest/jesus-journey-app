@@ -9,6 +9,7 @@ import { campusReportRows, chooseReportedCampuses } from "@shared/multiSite";
 import { buildDebriefingReport } from "@shared/debriefing/engine";
 import { generateChurchReportPdf } from "./pdfReport";
 import { generateDebriefingReportPdf } from "./debriefingPdf";
+import { countInMovement } from "./movements";
 import { generateSurveyReviewPdfs } from "./surveyReviewPdf";
 
 export class SurveyCloseError extends Error {
@@ -86,6 +87,9 @@ export async function closeSurvey(waveId: string, force = false, reports = rende
       // Two at a time. Wait for both before rolling back so no renderer outlives the transaction.
       const rendered = await Promise.allSettled([renderSites(), renderSites()]);
       for (const r of rendered) if (r.status === "rejected") throw r.reason;
+
+      // Movement churches: add this church's counts to the movement's running total.
+      await countInMovement(tx, waveId, wave.churchId, church?.name ?? "", rows);
 
       // No snapshot is exposed before every required PDF is saved and verified.
       const [snapshot] = await tx.insert(aggregateSnapshots).values({

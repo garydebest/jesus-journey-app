@@ -14,6 +14,7 @@ import { storage } from "./storage";
 import { onDebriefBooked } from "./journey";
 import { sendEmailDetailed } from "./mailer";
 import { internalNotificationsEmail } from "./journeyConfig";
+import { getCycle, setDebrief } from "./movements";
 import { getFacilitator } from "./adminAccounts";
 import type { SurveyWave } from "@shared/schema";
 
@@ -119,6 +120,23 @@ async function handleOrientationEvent(event: string, p: any, ev: any, who: strin
   return "ignored";
 }
 
+/** A movement's own debrief. It never falls back to matching a church by email. */
+async function handleMovementDebrief(event: string, cycleId: string, p: any, ev: any, who: string, when: string): Promise<CalendlyOutcome> {
+  if (event !== "invitee.created" && (event !== "invitee.canceled" || p.rescheduled)) return "ignored";
+  const booked = event === "invitee.created", date = meetingDate(ev.start_time, p.timezone);
+  try {
+    const cycle = await getCycle(cycleId);
+    const first = !cycle?.debrief_booked_at;
+    // A cancelled call clears only the date it set.
+    const movement = booked || cycle?.debrief_booked_at === date ? await setDebrief(cycleId, { bookedAt: booked ? date : null }) : null;
+    if (!booked) await notifyInternal("Calendly movement debrief canceled", [`${who} canceled the movement debrief that was set for ${when}.`, movement ? `The date was cleared, so ${movement.name} can book again from its dashboard.` : "The recorded date is different, so it was left in place."]);
+    return booked ? (first ? "booked" : "rescheduled") : "canceled";
+  } catch (err: any) {
+    await notifyInternal("Calendly movement debrief needs matching", [`A movement debrief was ${booked ? "booked" : "canceled"} by ${who} for ${when}, but it could not be recorded.`, "Please set the debrief date for the movement in Admin."]);
+    return "unmatched";
+  }
+}
+
 async function notifyInternal(subject: string, lines: string[], wave?: SurveyWave) {
   const church = wave ? await storage.getChurchById(wave.churchId) : undefined;
   const facilitator = church ? await getFacilitator(church.assignedAdminId).catch(() => null) : null;
@@ -142,6 +160,8 @@ export async function handleCalendlyEvent(body: any): Promise<CalendlyOutcome> {
   const when = ev.start_time ? new Date(ev.start_time).toUTCString() : "unknown time";
   if (isOrientationEvent(ev)) return handleOrientationEvent(body.event, p, ev, who, when);
   if (!isDebriefEvent(ev)) return "ignored";
+  const cycleId = /^movement:(.+)$/.exec(String(p?.tracking?.utm_content ?? "").trim())?.[1];
+  if (cycleId) return handleMovementDebrief(body.event, cycleId, p, ev, who, when);
 
   if (body.event === "invitee.created") {
     const date = meetingDate(ev.start_time, p.timezone);

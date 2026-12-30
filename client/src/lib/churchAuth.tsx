@@ -41,7 +41,7 @@ interface ChurchAuthState {
     primaryContactPhone?: string;
     region?: string;
     password: string;
-    confirmDifferentChurch?: boolean;
+    confirmDifferentChurch?: boolean; movementCode?: string;
   }) => Promise<void>;
   login: (email: string, password: string) => Promise<void>;
   /** Team invite: choose a password and sign straight in. */

@@ -101,6 +101,8 @@ export interface CreateCheckoutSessionArgs {
   metadata: Record<string, string>;
   /** Further lines on the same checkout, e.g. campus fees. Taxed like the main line. */
   extraItems?: { name: string; amountCents: number; quantity: number }[];
+  /** Keep the payer and billing address at Stripe, so a later invoice can be sent and taxed. */
+  saveCustomer?: boolean;
 }
 
 export async function createCheckoutSession(args: CreateCheckoutSessionArgs) {
@@ -109,6 +111,7 @@ export async function createCheckoutSession(args: CreateCheckoutSessionArgs) {
     success_url: args.successUrl,
     cancel_url: args.cancelUrl,
     customer_email: args.customerEmail,
+    ...(args.saveCustomer ? { customer_creation: "always" } : {}),
     // Tax is added ON TOP of the advertised price, calculated by Stripe Tax
     // from the church's billing address (never IP, currency or card origin).
     // No shipping address: this is a non-shipped service.
@@ -187,10 +190,38 @@ export function sessionMatchesWavePrice(
   return subtotal === wave.priceCents && sameCurrency;
 }
 
-export async function retrieveCheckoutSession(sessionId: string) {
+/** An empty draft invoice. Save its id before adding the line, so a retry never makes a second one. */
+export async function createDraftInvoice(args: { customerId: string; currency: string; description: string; dueDays: number; metadata: Record<string, string>; idempotencyKey: string }) {
+  const invoice = await stripeRequest("/v1/invoices", {
+    customer: args.customerId, currency: args.currency, collection_method: "send_invoice", days_until_due: args.dueDays, auto_advance: false,
+    automatic_tax: { enabled: true }, pending_invoice_items_behavior: "exclude", description: args.description,
+    account_tax_ids: [sellerTaxIdObject()], footer: "Gary Best Consulting. GST/HST registration 70420 3017 RT0001.", metadata: args.metadata,
+  }, args.idempotencyKey);
+  return String(invoice.id);
+}
+
+/** Adds the single line, then finalizes and emails the invoice. Safe to repeat after a failure part-way. */
+export async function sendInvoice(args: { invoiceId: string; customerId: string; amountCents: number; currency: string; description: string }) {
+  let invoice = await retrieveInvoice(args.invoiceId);
+  if (invoice.status === "draft") {
+    if (!invoice.lines?.data?.length) {
+      await stripeRequest("/v1/invoiceitems", { customer: args.customerId, invoice: args.invoiceId, amount: args.amountCents, currency: args.currency, description: args.description, tax_behavior: "exclusive", tax_code: JJ_TAX_CODE }, `item-${args.invoiceId}`);
+    }
+    invoice = await stripeRequest(`/v1/invoices/${encodeURIComponent(args.invoiceId)}/finalize`, { auto_advance: true });
+    if (Number(invoice.subtotal) !== args.amountCents) throw new Error(`Invoice ${args.invoiceId} subtotal ${invoice.subtotal} does not match ${args.amountCents}`);
+    await stripeRequest(`/v1/invoices/${encodeURIComponent(args.invoiceId)}/send`, {});
+  }
+  return { url: invoice.hosted_invoice_url ? String(invoice.hosted_invoice_url) : null, paid: invoice.status === "paid" };
+}
+
+export const voidInvoice = (id: string) => stripeRequest(`/v1/invoices/${encodeURIComponent(id)}/void`, {});
+export const retrieveInvoice = (id: string) => stripeGet(`/v1/invoices/${encodeURIComponent(id)}`);
+export const retrieveCheckoutSession = (sessionId: string) => stripeGet(`/v1/checkout/sessions/${encodeURIComponent(sessionId)}`);
+
+async function stripeGet(path: string): Promise<any> {
   const token = stripeAuthToken();
   if (!token) throw new Error("Stripe is not configured (missing secret key credential).");
-  const res = await fetch(`${stripeBaseUrl()}/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {
+  const res = await fetch(`${stripeBaseUrl()}${path}`, {
     headers: { Authorization: `Bearer ${token}`, "Stripe-Version": STRIPE_API_VERSION },
   });
   const json = await res.json();
