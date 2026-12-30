@@ -18,3 +18,10 @@ Before you activate your survey, confirm:
 **Confirmation statement**
 
 > We are ready to activate our survey because our leaders are prepared, our communications are ready, our support plan is clear, and our congregation will have a fair opportunity to participate.
+
+**If your church has more than one campus**
+
+- [ ] We have confirmed the name and adult total for every campus.
+- [ ] We have named a leader at every campus.
+- [ ] Each campus has materials showing its own code.
+- [ ] Campus leaders know that all campuses open and close together.

@@ -37,7 +37,7 @@ export function Landing({ onStartIndividual }: { onStartIndividual: () => void }
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Join your church's survey</CardTitle>
-              <CardDescription>Enter the code your church shared with you.</CardDescription>
+              <CardDescription>Enter the code your church or campus gave you.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
               <Input

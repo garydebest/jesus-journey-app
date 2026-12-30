@@ -158,6 +158,8 @@ export interface AuthedRequest extends Request {
   churchId?: string;
   /** Null when the account holder is signed in; a church_members id for a team member. */
   memberId?: string | null;
+  /** Permanent campus id when the signed-in team member is a campus leader. */
+  campusId?: string | null;
   isPublicDemo?: boolean;
 }
 
@@ -192,6 +194,23 @@ export async function requireChurchAuth(req: AuthedRequest, res: Response, next:
   }
   req.churchId = session.churchId;
   req.memberId = session.memberId;
+  if (session.memberId) {
+    try {
+      const { getMemberById } = await import("./churchTeam");
+      const member = await getMemberById(session.memberId);
+      if (!member || member.churchId !== session.churchId) return res.status(401).json({ message: "Not authenticated" });
+      req.campusId = member.campusId;
+      if (member.campusId) {
+        const { campusLeaderMay } = await import("./campusAccess");
+        if (!(await campusLeaderMay(member.campusId, req.method, req.originalUrl))) {
+          return res.status(403).json({ message: "Your sign-in covers your campus's results and the overall church report. Please ask your church's account holder for anything else.", code: "CAMPUS_LEADER" });
+        }
+      }
+    } catch (err: any) {
+      console.error("[auth] team member check failed:", err?.message ?? err);
+      return res.status(503).json({ message: "Sign-in check is temporarily unavailable. Please try again." });
+    }
+  }
   next();
 }
 

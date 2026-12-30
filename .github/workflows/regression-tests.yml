@@ -68,6 +68,9 @@ jobs:
       - name: Facilitators reach only assigned churches
         if: matrix.suite == 'password'
         run: npx --no-install tsx script/facilitator-access-qa.ts
+      - name: Multi-site purchase, campus codes, reports, access and refunds
+        if: matrix.suite == 'full'
+        run: npx --no-install tsx script/multi-site-qa.ts
       - name: Welcome email and unused-account cleanup
         if: matrix.suite == 'password'
         run: npx --no-install tsx script/unused-accounts-qa.ts

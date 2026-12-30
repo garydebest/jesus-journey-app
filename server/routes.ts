@@ -33,6 +33,9 @@ import {
   type AdminRequest,
   type AuthedRequest,
 } from "./auth";
+import { CAMPUS_FEES } from "./pricing";
+import { campusEditSchema, campusListSchema } from "@shared/multiSite";
+import * as multiSite from "./multiSite";
 import { canAccessChurch, facilitatorWave, isOwner, limitFacilitators } from "./facilitatorAccess";
 import * as adminAccounts from "./adminAccounts";
 import * as team from "./churchTeam";
@@ -68,11 +71,18 @@ function sanitizeWave(wave: any) {
   const { paymentLinkToken: _token, adminNote: _note, responseLimitOverride: _override, leaderJoinCode: _leader, ...rest } = wave;
   return {
     ...rest,
-    joinCode: wave.paymentStatus === "paid" ? wave.joinCode : null,
+    // A multi-site survey is joined with its campus codes, never its own.
+    joinCode: wave.paymentStatus === "paid" && !wave.multiSite ? wave.joinCode : null,
     // The church sees its leader code only while the Core Leaders round is on.
     leaderJoinCode: wave.paymentStatus === "paid" && wave.coreLeadersEnabled ? wave.leaderJoinCode ?? null : null,
     responseLimit: responseLimitForWave(wave),
   };
+}
+
+/** What a campus leader sees of the church's survey: no prices, payment details or codes. */
+function campusLeaderWave(wave: any) {
+  const pick = ["id", "label", "status", "paymentStatus", "minSampleSize", "opensAt", "closesAt", "closedAt", "createdAt", "multiSite"];
+  return { ...Object.fromEntries(pick.map((k) => [k, wave[k]])), joinCode: null };
 }
 
 /** Admin view of a wave: adds the internal note and the stable payment link. */
@@ -103,12 +113,18 @@ async function coreLeadersStatus(wave: { id: string; status: string; coreLeaders
   };
 }
 
+/** Campuses a signed-in person may see: their own for a campus leader, otherwise all of them. */
+async function campusesFor(req: AuthedRequest, wave: { id: string; multiSite?: boolean | null; paymentStatus?: string | null }) {
+  if (!wave.multiSite) return undefined;
+  return (await multiSite.listWaveCampuses(wave.id)).filter((c) => !req.campusId || c.campusId === req.campusId).map((c) => multiSite.publicCampus(c, wave));
+}
+
 /** Who is signed in: the account holder or one team member. */
 function holderViewer(church: { primaryContactName: string; primaryContactEmail: string }) {
   return { role: "holder" as const, name: church.primaryContactName, email: church.primaryContactEmail };
 }
-function memberViewer(member: { id: string; name: string; email: string }) {
-  return { role: "member" as const, id: member.id, name: member.name, email: member.email };
+function memberViewer(member: { id: string; name: string; email: string; campusId?: string | null }) {
+  return { role: "member" as const, id: member.id, name: member.name, email: member.email, campusId: member.campusId ?? null };
 }
 async function viewerFor(req: AuthedRequest, church: { primaryContactName: string; primaryContactEmail: string }) {
   if (!req.memberId) return holderViewer(church);
@@ -311,6 +327,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
       holder: { name: church.primaryContactName, email: church.primaryContactEmail, lastSignInAt: church.lastSignInAt },
       members: members.map(team.publicMember),
       maxMembers: team.MAX_TEAM_MEMBERS,
+      campuses: await storage.listCampuses(church.id),
       viewer: await viewerFor(req, church),
     });
   });
@@ -323,10 +340,10 @@ export async function registerRoutes(httpServer: Server, app: Express) {
   app.post("/api/churches/team", requireChurchAuth, requireAccountHolder, async (req: AuthedRequest, res) => {
     const church = await storage.getChurchById(req.churchId!);
     if (!church) return res.status(404).json({ message: "Church not found" });
-    const { name, email, makeCoordinator } = req.body as { name?: string; email?: string; makeCoordinator?: boolean };
+    const { name, email, makeCoordinator, campusId } = req.body as { name?: string; email?: string; makeCoordinator?: boolean; campusId?: string };
     try {
-      const member = await team.addMember(church, { name: String(name ?? ""), email: String(email ?? "") }, church.primaryContactName);
-      if (makeCoordinator) await storage.updateChurchContact(church.id, { surveyCoordinatorName: member.name, surveyCoordinatorEmail: member.email });
+      const member = await team.addMember(church, { name: String(name ?? ""), email: String(email ?? ""), campusId: typeof campusId === "string" ? campusId : null }, church.primaryContactName);
+      if (makeCoordinator && !member.campusId) await storage.updateChurchContact(church.id, { surveyCoordinatorName: member.name, surveyCoordinatorEmail: member.email });
       const sent = await team.sendInvite(member, church, church.primaryContactName);
       res.status(201).json({ member: team.publicMember(member), emailStatus: sent.status });
     } catch (err: any) {
@@ -433,7 +450,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     }
     res.setHeader("Cache-Control", "no-store");
     const region = regionForRequest(req);
-    res.json({ tiers: publicPricingList(region), region, currency: REGION_CURRENCY[region], stripeConfigured: isStripeConfigured() });
+    res.json({ tiers: publicPricingList(region), region, currency: REGION_CURRENCY[region], campusFees: CAMPUS_FEES[region], stripeConfigured: isStripeConfigured() });
   });
 
   // -------------------------------------------------------------------
@@ -444,7 +461,11 @@ export async function registerRoutes(httpServer: Server, app: Express) {
   // explicit plan confirmation activates it. Every survey
   // is a standalone one-time purchase — no subscriptions.
   app.post("/api/waves", requireChurchAuth, async (req: AuthedRequest, res) => {
-    const parsed = insertWaveSchema.safeParse(req.body);
+    // Multi-site church: the combined adults set the price, whatever total was sent.
+    const campusList = req.body?.campuses === undefined ? null : campusListSchema.safeParse(req.body.campuses);
+    if (campusList && !campusList.success) return res.status(400).json({ message: campusList.error.issues[0]?.message ?? "Please check your campuses." });
+    const sites = campusList?.data ?? null;
+    const parsed = insertWaveSchema.safeParse(sites ? { ...req.body, minSampleSize: sites.reduce((n, c) => n + c.adults, 0) } : req.body);
     if (!parsed.success) {
       return res.status(400).json({ message: "Invalid wave data", errors: parsed.error.flatten() });
     }
@@ -462,13 +483,17 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     const tier = tierForAdults(parsed.data.minSampleSize);
     const region = regionForRequest(req);
     const currency = REGION_CURRENCY[region];
-    const priceCents = priceCentsForTier(tier, region);
+    const standardCents = priceCentsForTier(tier, region);
+    const campusCents = CAMPUS_FEES[region].campus * 100, campusDebriefCents = CAMPUS_FEES[region].debrief * 100;
+    const debriefs = sites?.filter((c) => c.debrief).length ?? 0;
+    const priceCents = standardCents + (sites?.length ?? 0) * campusCents + debriefs * campusDebriefCents;
     const wave = await storage.createWave(req.churchId!, { ...parsed.data, sizeTier: tier }, priceCents, currency);
 
     const origin = `${req.protocol}://${req.get("host")}`;
     try {
+      if (sites) await multiSite.addCampusesToWave(wave, sites, { campusCents, debriefCents: campusDebriefCents });
       const session = await createCheckoutSession({
-        amountCents: priceCents,
+        amountCents: standardCents,
         currency,
         productName: `Jesus Journey Standard Plan — ${PRICING_TIERS[tier].label}`,
         productDescription: `${wave.label} for ${church.name}`,
@@ -476,6 +501,10 @@ export async function registerRoutes(httpServer: Server, app: Express) {
         cancelUrl: `${origin}/#/dashboard?checkout=cancelled&wave=${wave.id}`,
         customerEmail: church.primaryContactEmail,
         metadata: { waveId: wave.id, churchId: church.id, sizeTier: tier, pricingRegion: region },
+        extraItems: sites ? [
+          { name: "Campus reports", amountCents: campusCents, quantity: sites.length },
+          { name: "Campus debriefs (one hour each)", amountCents: campusDebriefCents, quantity: debriefs },
+        ] : undefined,
       });
       await storage.setWaveCheckoutSession(wave.id, session.id);
       res.status(201).json({ wave: sanitizeWave(wave), checkoutUrl: session.url });
@@ -565,9 +594,12 @@ export async function registerRoutes(httpServer: Server, app: Express) {
       }] });
     }
     const waves = await storage.getWavesByChurch(req.churchId!);
+    const withCampuses = await Promise.all(waves.map(async (w) => ({ w, campuses: await campusesFor(req, w) })));
     const withCounts = await Promise.all(
-      waves.map(async (w) => ({
-        ...sanitizeWave(w),
+      // A campus leader sees only the surveys their campus took part in.
+      withCampuses.filter(({ campuses }) => !req.campusId || campuses?.length).map(async ({ w, campuses }) => ({
+        ...(req.campusId ? campusLeaderWave(w) : sanitizeWave(w)),
+        campuses,
         responseCount: w.status === "closed" ? undefined : await storage.countResponsesByWave(w.id),
         snapshot: safeSnapshot(await storage.getSnapshotByWave(w.id)),
       })),
@@ -581,7 +613,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
       return res.status(404).json({ message: "Wave not found" });
     }
     res.json({
-      wave: sanitizeWave(wave),
+      wave: { ...(req.campusId ? campusLeaderWave(wave) : sanitizeWave(wave)), campuses: await campusesFor(req, wave) },
       responseCount: await storage.countResponsesByWave(wave.id),
       snapshot: safeSnapshot(await storage.getSnapshotByWave(wave.id)),
     });
@@ -592,7 +624,9 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     if (!wave || wave.churchId !== req.churchId) return res.status(404).json({ message: "Wave not found" });
     if (wave.paymentStatus !== "paid") return res.status(403).json({ message: "Purchase is required." });
     if (wave.status === "closed") return res.status(409).json({ message: "See the saved report for this completed survey." });
-    res.json(await storage.getResponseBreakdown(wave.id));
+    const breakdown = await storage.getResponseBreakdown(wave.id);
+    if (!wave.multiSite) return res.json(breakdown);
+    res.json({ ...breakdown, campusCounts: Object.fromEntries((await multiSite.listWaveCampuses(wave.id)).map((c) => [c.id, c.count])) });
   });
 
   app.post("/api/waves/:id/confirm-plan", requireChurchAuth, async (req: AuthedRequest, res) => {
@@ -602,6 +636,8 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     if (wave.status === "closed") return res.status(409).json({ message: "A completed survey cannot be reopened. Purchase a new survey." });
     const parsed = surveyPlanSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Invalid plan" });
+    // The adult total of a multi-site survey always follows its campuses.
+    if (wave.multiSite) parsed.data.minSampleSize = (await multiSite.listWaveCampuses(wave.id)).reduce((n, c) => n + c.adults, 0);
     if (!parsed.data.opensAt || !parsed.data.closesAt) return res.status(400).json({ message: "Set both a start date and a planned closing date." });
     if (wave.status === "not_started" && !wave.orientationCompletedAt) {
       return res.status(403).json({ message: ORIENTATION_REQUIRED_MESSAGE, code: "ORIENTATION_REQUIRED" });
@@ -620,6 +656,21 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     } catch (error: any) {
       if (error instanceof OrientationRequiredError) return res.status(403).json({ message: error.message, code: error.code });
       res.status(409).json({ message: error.message });
+    }
+  });
+
+  // Multi-site: change a campus's name, leader or adult total.
+  app.patch("/api/waves/:id/campuses/:campusId", requireChurchAuth, async (req: AuthedRequest, res) => {
+    const wave = await storage.getWaveById(String(req.params.id));
+    if (!wave || wave.churchId !== req.churchId || !wave.multiSite) return res.status(404).json({ message: "Wave not found" });
+    const parsed = campusEditSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Please check the campus details." });
+    try {
+      await multiSite.editWaveCampus(wave, String(req.params.campusId), parsed.data);
+      res.json({ campuses: await campusesFor(req, wave), minSampleSize: (await storage.getWaveById(wave.id))!.minSampleSize });
+    } catch (err) {
+      if (err instanceof multiSite.CampusError) return res.status(err.status).json({ message: err.message });
+      throw err;
     }
   });
 
@@ -795,7 +846,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     if (isParticipantDemoCode(req.params.code)) return res.json(PARTICIPANT_DEMO_META);
     const resolved = await storage.resolveJoinCode(String(req.params.code));
     if (!resolved) return res.status(404).json({ message: "No survey found with that code" });
-    const { wave } = resolved;
+    const { wave, campus } = resolved;
     if (wave.status === "closed") {
       return res.status(410).json({ message: "This survey is now closed" });
     }
@@ -813,6 +864,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
       waveId: wave.id,
       waveLabel: wave.label,
       churchName: church?.name ?? "Your church",
+      ...(campus ? { campusName: campus.name } : {}),
     });
   });
 
@@ -829,7 +881,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     const { joinCode, items, journeyPre, journeyPost, spiritualChange, demographics, comment } = parsed.data;
     const resolved = await storage.resolveJoinCode(joinCode);
     if (!resolved) return res.status(404).json({ message: "No survey found with that code" });
-    const { wave, isCoreLeader } = resolved;
+    const { wave, isCoreLeader, campus } = resolved;
     if (wave.status === "closed") return res.status(410).json({ message: "This survey is now closed" });
     if (isDemoChurch(wave.churchId)) return res.status(403).json({ message: "The demo does not collect real responses." });
     if (!acceptsResponses(wave)) {
@@ -859,6 +911,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
       raceEthnicity: encodeEthnicity(demographics?.ethnicity),
       commentText: comment ?? null,
       isCoreLeader,
+      campusId: campus?.id ?? null,
     } as any);
     } catch (err) {
       if (err instanceof SurveyCloseError) return res.status(err.status).json({ message: err.message, code: err.code });
@@ -904,6 +957,28 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     return kind === "report" ? snapshot?.reportPdfPath : snapshot?.commentsReportPdfPath;
   }
   type PdfKind = keyof typeof PDF_KINDS;
+  /** A saved campus PDF. The church routes pass only the kinds a church may open. */
+  async function loadCampusPdf(waveId: string, id: string, kind: multiSite.CampusPdfKind): Promise<Buffer | null> {
+    const site = await multiSite.getWaveCampus(waveId, id);
+    const path = site ? multiSite.campusPdfPath(site, kind) : null;
+    if (!path) return null;
+    if (kind === "wordcloud") return getWordcloudPdf(`${waveId}-campus-${id}`, path);
+    const pdf = await fetchReportPdf(path);
+    return pdf && kind === "report" ? projectChurchPdf(pdf) : pdf;
+  }
+  async function sendCampusPdf(res: any, waveId: string, id: string, kind: multiSite.CampusPdfKind, disposition: "attachment" | "inline") {
+    try {
+      const pdf = await loadCampusPdf(waveId, id, kind);
+      if (!pdf) return res.status(404).json({ message: "This campus report is not available." });
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `${disposition}; filename="Campus-${multiSite.CAMPUS_PDF_FILES[kind]}"`);
+      res.setHeader("Cache-Control", "private, no-store");
+      res.send(pdf);
+    } catch (err) {
+      console.error("Campus PDF failed for wave", waveId, err);
+      res.status(500).json({ message: "This campus report could not be prepared. Please try again." });
+    }
+  }
   async function loadChurchPdf(waveId: string, churchId: string | undefined, kind: PdfKind): Promise<Buffer | { status: number; message: string }> {
     const wave = await storage.getWaveById(waveId);
     if (!wave || wave.churchId !== churchId) return { status: 404, message: "Wave not found" };
@@ -946,7 +1021,28 @@ export async function registerRoutes(httpServer: Server, app: Express) {
   // Short-lived view links so a PDF can open in its own browser tab (iPad/iPhone
   // Safari can't show a bearer-token download without leaving the dashboard).
   // The random token is the only credential; it expires after 10 minutes.
-  const pdfLinks = new Map<string, { waveId: string; churchId: string; kind: PdfKind; expires: number }>();
+  const pdfLinks = new Map<string, { waveId: string; churchId: string; kind: PdfKind; expires: number; campusId?: string }>();
+  const CHURCH_CAMPUS_KINDS = ["report", "comments", "wordcloud"] as const;
+  for (const kind of CHURCH_CAMPUS_KINDS) {
+    app.get(`/api/waves/:id/campuses/:campusId/${multiSite.CAMPUS_PDF_ROUTES[kind]}`, requireChurchAuth, async (req: AuthedRequest, res) => {
+      const wave = await storage.getWaveById(String(req.params.id));
+      if (!wave || wave.churchId !== req.churchId) return res.status(404).json({ message: "Wave not found" });
+      await sendCampusPdf(res, wave.id, String(req.params.campusId), kind, "attachment");
+    });
+  }
+  app.get("/api/waves/:id/campuses/:campusId/pdf-link", requireChurchAuth, async (req: AuthedRequest, res) => {
+    const kind = CHURCH_CAMPUS_KINDS.find((k) => k === req.query.kind);
+    if (!kind) return res.status(400).json({ message: "Unknown report type" });
+    const wave = await storage.getWaveById(String(req.params.id));
+    const site = wave && wave.churchId === req.churchId ? await multiSite.getWaveCampus(wave.id, String(req.params.campusId)) : undefined;
+    if (!wave || !site || !multiSite.campusPdfPath(site, kind)) return res.status(404).json({ message: "This campus report is not available." });
+    const now = Date.now();
+    for (const [t, v] of Array.from(pdfLinks.entries())) if (v.expires < now) pdfLinks.delete(t);
+    const token = randomBytes(24).toString("base64url");
+    pdfLinks.set(token, { waveId: wave.id, churchId: req.churchId!, kind, campusId: site.id, expires: now + 10 * 60 * 1000 });
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json({ url: `/api/pdf/${token}/Campus-${multiSite.CAMPUS_PDF_FILES[kind]}` });
+  });
   app.get("/api/waves/:id/pdf-link", requireChurchAuth, async (req: AuthedRequest, res) => {
     const kind = String(req.query.kind ?? "") as PdfKind;
     if (!(kind in PDF_KINDS)) return res.status(400).json({ message: "Unknown report type" });
@@ -969,6 +1065,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     if (!link || link.expires < Date.now()) {
       return res.status(410).type("text/plain").send("This report link has expired. Return to your dashboard and open the report again.");
     }
+    if (link.campusId) return sendCampusPdf(res, link.waveId, link.campusId, link.kind as multiSite.CampusPdfKind, "inline");
     await sendChurchPdf(res, link.waveId, link.churchId, link.kind, "inline");
   });
 
@@ -1367,6 +1464,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
                   hasSurveyReviewPdf: !!debriefing?.surveyReviewPdfPath,
                   hasFacilitatorPdf: !!debriefing?.facilitatorPdfPath,
                   ...await coreLeadersStatus(w),
+                  ...(w.multiSite ? { campuses: (await multiSite.listWaveCampuses(w.id)).map((c) => multiSite.adminCampus(c, w, isOwner(admin))) } : {}),
                 };
               }),
           );
@@ -1606,6 +1704,41 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     res.send(pdfBuffer);
   });
 
+  // Multi-site campuses: saved reports, campus debrief dates and refunds.
+  for (const kind of Object.keys(multiSite.CAMPUS_PDF_ROUTES) as multiSite.CampusPdfKind[]) {
+    app.get(`/api/admin/waves/:id/campuses/:campusId/${multiSite.CAMPUS_PDF_ROUTES[kind]}`, requireAdminAuth, async (req, res) => {
+      await sendCampusPdf(res, String(req.params.id), String(req.params.campusId), kind, "attachment");
+    });
+  }
+  const campusDebriefSchema = z.object({ bookedAt: calendarDate.nullable().optional(), completed: z.boolean().optional() });
+  app.patch("/api/admin/waves/:id/campuses/:campusId/debrief", requireAdminAuth, async (req, res) => {
+    const wave = await storage.getWaveById(String(req.params.id));
+    const site = wave ? await multiSite.getWaveCampus(wave.id, String(req.params.campusId)) : undefined;
+    if (!wave || !site) return res.status(404).json({ message: "Campus not found" });
+    const parsed = campusDebriefSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: parsed.error.issues[0]?.message ?? "Invalid update" });
+    if (site.debriefFeeCents <= 0) return res.status(409).json({ message: "This campus did not buy a campus debrief." });
+    if (wave.status === "closed" && site.reportStatus !== "reported") return res.status(409).json({ message: "This campus has no report of its own, so there is no campus debrief." });
+    if (parsed.data.completed && wave.status !== "closed") return res.status(409).json({ message: "The campus debrief follows survey closure." });
+    await multiSite.updateCampusDebrief(site.id, {
+      ...(parsed.data.bookedAt !== undefined ? { debriefBookedAt: parsed.data.bookedAt } : {}),
+      ...(parsed.data.completed !== undefined ? { debriefCompletedAt: parsed.data.completed ? site.debriefCompletedAt ?? new Date() : null } : {}),
+    });
+    res.json({ ok: true });
+  });
+  app.post("/api/admin/waves/:id/campuses/:campusId/refund", requireAdminAuth, requireAdminOwner, async (req, res) => {
+    const wave = await storage.getWaveById(String(req.params.id));
+    if (!wave) return res.status(404).json({ message: "Wave not found" });
+    try {
+      const refund = await multiSite.refundCampus(wave, String(req.params.campusId));
+      await adminAccounts.logAdminActivity((req as AdminRequest).admin, "Refunded campus fees", `${(refund.amountCents / 100).toFixed(2)} ${refund.currency.toUpperCase()} on survey ${wave.id}`);
+      res.json({ ok: true, ...refund });
+    } catch (err) {
+      if (err instanceof multiSite.CampusError) return res.status(err.status).json({ message: err.message });
+      throw err;
+    }
+  });
+
   // Phase 1 facilitator controls. Booking dates are informational; only an
   // authorized admin marking orientation complete unlocks activation.
   const journeySchema = z.object({
@@ -1681,6 +1814,8 @@ export async function registerRoutes(httpServer: Server, app: Express) {
     if (wave.status === "closed") return res.status(409).json({ message: "This survey is closed, so the Core Leaders round can no longer change." });
     const enabled = (req.body as { enabled?: unknown })?.enabled;
     if (typeof enabled !== "boolean") return res.status(400).json({ message: "Choose on or off." });
+    // Leader answers carry no campus, so they could not be counted in a campus report.
+    if (enabled && wave.multiSite) return res.status(409).json({ message: "The Core Leaders round is not available for a multi-site survey yet." });
     const updated = await storage.setWaveCoreLeaders(wave.id, enabled);
     res.json({ wave: adminWave(updated), ...await coreLeadersStatus(updated!) });
   });

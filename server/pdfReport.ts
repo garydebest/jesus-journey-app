@@ -40,6 +40,8 @@ export function toReportRow(row: ResponseRow): Record<string, unknown> {
   // Read only by the Survey Review engine (Core Leaders Review and the final
   // leaders-and-congregation comparison); never shown per respondent.
   out.core_leader = row.isCoreLeader === true;
+  // Read only for the campus profiles in a multi-site Facilitator's Report.
+  if (row.campusId) out.campus_id = row.campusId;
   return out;
 }
 

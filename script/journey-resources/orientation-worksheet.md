@@ -39,3 +39,14 @@
   ____________________________________________
 - How might you appropriately share findings with the wider church?
   ____________________________________________
+
+**If your church has more than one campus**
+
+- Campus name, adults age 16 and over, and campus leader (one line for each campus):
+  ____________________________________________
+  ____________________________________________
+  ____________________________________________
+- Could any campus find it difficult to reach 30 responses?
+  ____________________________________________
+- Which campuses would like their own debrief?
+  ____________________________________________

@@ -14,6 +14,7 @@ import { DeleteChurchButton } from "@/components/admin/DeleteChurchButton";
 import type { WaveAggregateSummary } from "@shared/aggregate";
 import type { DebriefingReport } from "@shared/debriefing/types";
 import { ManualSurveyDialog } from "@/components/admin/ManualSurveyDialog";
+import { CampusesCard, type AdminCampus } from "@/components/admin/CampusesCard";
 import { AdminJourneyPanel, journeyBadge, type AdminJourneyWave } from "@/components/journey/AdminJourneyPanel";
 import { ResponseLimitCard, type ResponseLimitWave } from "@/components/journey/ResponseLimitCard";
 import { CoreLeadersCard, type CoreLeadersWave } from "@/components/journey/CoreLeadersCard";
@@ -62,7 +63,9 @@ interface AdminWaveEntry {
     paymentLinkUrl?: string | null;
     coreLeadersEnabled?: boolean;
     leaderJoinCode?: string | null;
+    multiSite?: boolean;
   };
+  campuses?: AdminCampus[];
   responseCount: number;
   leaderResponseCount?: number;
   leaderMinimum?: number;
@@ -532,7 +535,7 @@ export function AdminOverview() {
                             {entry.wave.label}
                           </button>
                           <div className="text-xs text-muted-foreground">
-                            {entry.wave.joinCode ? `${entry.wave.status === "not_started" ? "Reserved code" : entry.wave.status === "closed" ? "Closed code" : "Survey code"} ${entry.wave.joinCode}` : "No activated code"} · {entry.responseCount} responses · needs {Math.ceil(entry.wave.minSampleSize * 0.5)} to close (50% of {entry.wave.minSampleSize} total adults)
+                            {entry.wave.joinCode ? `${entry.wave.status === "not_started" ? "Reserved code" : entry.wave.status === "closed" ? "Closed code" : "Survey code"} ${entry.wave.joinCode}` : entry.campuses ? `${entry.campuses.length} campuses` : "No activated code"} · {entry.responseCount} responses · needs {Math.ceil(entry.wave.minSampleSize * 0.5)} to close (50% of {entry.wave.minSampleSize} total adults)
                           </div>
                           {entry.wave.adminNote && <div className="text-xs text-muted-foreground">Note: {entry.wave.adminNote}</div>}
                           {rowNotice?.waveId === entry.wave.id && <div role="status" className="text-xs break-all text-primary" data-testid={`text-row-notice-${entry.wave.id}`}>{rowNotice.text}</div>}
@@ -758,7 +761,7 @@ export function AdminOverview() {
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-muted-foreground">Join code</span>
-                <span className="font-mono">{detailWaveEntry.wave.joinCode ?? "Not activated"}</span>
+                <span className="font-mono">{detailWaveEntry.wave.joinCode ?? (detailWaveEntry.campuses ? "One per campus" : "Not activated")}</span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-muted-foreground">Start date</span>
@@ -802,7 +805,15 @@ export function AdminOverview() {
                     setGroups((gs) => gs.map((g) => ({ ...g, waves: g.waves.map((e) => e.wave.id === w.id ? merged : e) })));
                   }} />
               )}
-              {token && detailChurch && (
+              {token && detailWaveEntry.campuses && (
+                <CampusesCard key={`campuses-${detailWaveEntry.wave.id}`} token={token} waveId={detailWaveEntry.wave.id} currency={detailWaveEntry.wave.currency} campuses={detailWaveEntry.campuses}
+                  onChanged={(campuses) => {
+                    const merged = { ...detailWaveEntry, campuses };
+                    setDetailWaveEntry(merged);
+                    setGroups((gs) => gs.map((g) => ({ ...g, waves: g.waves.map((e) => e.wave.id === merged.wave.id ? merged : e) })));
+                  }} />
+              )}
+              {token && detailChurch && !detailWaveEntry.wave.multiSite && (
                 <CoreLeadersCard key={`leaders-${detailWaveEntry.wave.id}`} token={token} isDemo={!!detailChurch.isDemo} isOwner={myRole === "owner"}
                   wave={detailWaveEntry.wave as CoreLeadersWave} status={detailWaveEntry}
                   onChanged={(w, st) => {

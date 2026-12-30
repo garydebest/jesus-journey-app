@@ -58,3 +58,15 @@ Contact Jesus Journey when:
 - You need help explaining the paper-survey option.
 - You are unsure whether the survey is ready to close.
 - You need help preparing leaders for the results.
+
+**If your church has more than one campus**
+
+You lead one survey for the whole church. Name a leader at each campus to share announcements, answer questions and encourage participation.
+
+- All campuses open and close together.
+- Give each campus only its own code. Check every slide, email and poster before it is used.
+- Ask people who attend more than one campus to use the code for the one they attend most often.
+- The church needs responses from at least 50% of its combined adult total to close.
+- Each campus needs at least 30 responses for its own report.
+- Smaller campuses still count in the overall report.
+- Occasionally a second campus report is withheld so that a small campus’s results cannot be worked out.

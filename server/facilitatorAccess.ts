@@ -36,6 +36,8 @@ const FACILITATOR_WAVE_ACTIONS = new Set([
   "GET followup", "PUT followup", "POST followup/draft", "POST followup/send",
   "POST core-leaders/generate",
 ]);
+/** Campus reports and debrief dates on an assigned multi-site church's survey. */
+const FACILITATOR_CAMPUS_ACTIONS = /^(GET campuses\/[^/]+\/(report|comments-report|comments-wordcloud|survey-review|facilitator)\.pdf|PATCH campuses\/[^/]+\/debrief)$/;
 /** Lists that filter their own results by assignment. */
 const FACILITATOR_LISTS = new Set(["GET churches", "GET overview"]);
 
@@ -46,7 +48,7 @@ export async function limitFacilitators(req: Request, res: Response, next: NextF
   const path = req.path.replace(/^\/+|\/+$/g, "");
   if (FACILITATOR_LISTS.has(`${method} ${path}`)) return next();
   const match = /^waves\/([^/]+)\/(.+)$/.exec(path);
-  if (!match || !FACILITATOR_WAVE_ACTIONS.has(`${method} ${match[2]}`)) {
+  if (!match || !(FACILITATOR_WAVE_ACTIONS.has(`${method} ${match[2]}`) || FACILITATOR_CAMPUS_ACTIONS.test(`${method} ${match[2]}`))) {
     return res.status(403).json({ message: "Only the account owner can do this." });
   }
   try {
@@ -66,7 +68,7 @@ export function facilitatorWave<T extends Record<string, any>>(wave: T) {
   const pick = [
     "id", "churchId", "label", "joinCode", "status", "paymentStatus", "minSampleSize", "opensAt", "closesAt", "closedAt",
     "createdAt", "orientationBookedAt", "orientationCompletedAt", "activatedAt", "debriefBookedAt", "debriefCompletedAt",
-    "coreLeadersEnabled", "leaderJoinCode",
+    "coreLeadersEnabled", "leaderJoinCode", "multiSite",
   ];
   return Object.fromEntries(pick.filter((k) => k in wave).map((k) => [k, wave[k]]));
 }

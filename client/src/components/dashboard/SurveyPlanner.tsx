@@ -136,13 +136,14 @@ export function SurveyPlanner({ token, wave, isDemo = false, demoPlan, onChanged
         <div className="space-y-2">
           <Label htmlFor="plan-adults">Total attendees aged 16+</Label>
           <Input id="plan-adults" type="number" min={16} max={1000000} value={plan.minSampleSize || ""}
-            disabled={isDemo || (!!wave && (wave.responseCount ?? 0) > 0)}
+            disabled={isDemo || !!wave?.multiSite || (!!wave && (wave.responseCount ?? 0) > 0)}
             onChange={(e) => update({ minSampleSize: Number(e.target.value) })} />
         </div>
       </div>
       <p className="text-xs text-muted-foreground">
         Changing the start date proposes a new two-week collection period. Individual adjustments stay as you set them.
         The adult total is locked after the first response; the closing action unlocks at 50%.
+        {wave?.multiSite && " This total is added up from your campuses. Edit a campus below to change it."}
         {isDemo && " This demonstration uses 120 attendees."}
       </p>
       <div className="flex flex-wrap gap-2">

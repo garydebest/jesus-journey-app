@@ -53,7 +53,7 @@ export function PanelPrepare({ church, currentWave, isDemo = false, onOpenSettin
           <Button variant="outline" size="sm" onClick={onOpenSettings} disabled={isDemo || !onOpenSettings} data-testid="button-edit-coordinator">
             {church?.surveyCoordinatorEmail ? "Update contacts" : "Add Survey Coordinator"}
           </Button>
-          <div className="pt-1"><ResourceLinks items={[JOURNEY_RESOURCES.coordinatorGuide, JOURNEY_RESOURCES.leadershipBriefing]} /></div>
+          <div className="pt-1"><ResourceLinks items={[JOURNEY_RESOURCES.coordinatorGuide, JOURNEY_RESOURCES.campusLeaderGuide, JOURNEY_RESOURCES.leadershipBriefing]} /></div>
         </section>
       </div>
       <section className="rounded-lg border p-5 space-y-3" aria-labelledby="prepare-checklist-heading" data-testid="prepare-checklist">

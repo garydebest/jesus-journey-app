@@ -9,6 +9,8 @@ export function Privacy() {
     <p>Survey responses are processed to produce church reports. After the required reports are successfully saved and verified, raw responses are deleted; aggregate reports remain. Older saved reports may have been produced under earlier reporting rules. A minimum group size reduces identification risk but cannot guarantee that no one will recognize a pattern in a small community.</p>
     <h2 className="text-lg font-semibold">Regional question wording</h2>
     <p>A country header supplied by the hosting network is used transiently to choose the initial background wording. This feature does not store your raw IP address, detected country, or wording preset in responses, report data, or analytics. When the header is unavailable, international wording is used. This does not describe or change the hosting provider’s separate operational logs.</p>
+    <h2 className="text-lg font-semibold">Churches with more than one campus</h2>
+    <p>If your church has more than one campus, your answers are recorded with your campus. They are used in the overall church report and, where at least 30 people respond, in a campus report.</p>
     <h2 className="text-lg font-semibold">Your words and your personal report</h2>
     <p>Written comments may be included in a separate church comments report. Please avoid names or identifying details. Your personal report should be saved privately before you leave the survey. Independent surveys do not save your answers to the church database.</p>
     <p>These are descriptions of how the survey works, not a claim of legal compliance. Ask your church’s survey coordinator if you have questions before taking part.</p>

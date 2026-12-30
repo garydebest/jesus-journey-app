@@ -49,7 +49,7 @@ function toFormBody(params: Record<string, any>, prefix = ""): string[] {
   return parts;
 }
 
-async function stripeRequest(path: string, params: Record<string, any>): Promise<any> {
+async function stripeRequest(path: string, params: Record<string, any>, idempotencyKey?: string): Promise<any> {
   const token = stripeAuthToken();
   if (!token) {
     throw new Error("Stripe is not configured (missing secret key credential).");
@@ -61,6 +61,7 @@ async function stripeRequest(path: string, params: Record<string, any>): Promise
       Authorization: `Bearer ${token}`,
       "Stripe-Version": STRIPE_API_VERSION,
       "Content-Type": "application/x-www-form-urlencoded",
+      ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
     },
     body,
   });
@@ -98,6 +99,8 @@ export interface CreateCheckoutSessionArgs {
   cancelUrl: string;
   customerEmail?: string;
   metadata: Record<string, string>;
+  /** Further lines on the same checkout, e.g. campus fees. Taxed like the main line. */
+  extraItems?: { name: string; amountCents: number; quantity: number }[];
 }
 
 export async function createCheckoutSession(args: CreateCheckoutSessionArgs) {
@@ -125,6 +128,15 @@ export async function createCheckoutSession(args: CreateCheckoutSessionArgs) {
           },
         },
       },
+      ...(args.extraItems ?? []).filter((i) => i.quantity > 0).map((i) => ({
+        quantity: i.quantity,
+        price_data: {
+          currency: args.currency,
+          unit_amount: i.amountCents,
+          tax_behavior: "exclusive",
+          product_data: { name: i.name, tax_code: JJ_TAX_CODE },
+        },
+      })),
     ],
     // Post-payment invoice: the church's GST/HST-compliant record showing
     // seller name and GST/HST number, subtotal, tax and total.
@@ -140,6 +152,19 @@ export async function createCheckoutSession(args: CreateCheckoutSessionArgs) {
     metadata: args.metadata,
     payment_intent_data: { metadata: args.metadata },
   });
+}
+
+/**
+ * Refunds part of a paid checkout. `beforeTaxCents` is raised by the tax the
+ * church actually paid, so a refunded fee comes back with its GST/HST.
+ */
+export async function refundPartOfCheckout(args: { sessionId: string; beforeTaxCents: number; idempotencyKey: string; metadata: Record<string, string> }) {
+  const session = await retrieveCheckoutSession(args.sessionId);
+  const subtotal = Number(session.amount_subtotal), total = Number(session.amount_total);
+  if (!session.payment_intent || !(subtotal > 0) || !(total >= subtotal)) throw new Error("The original payment could not be read.");
+  const amount = Math.round(args.beforeTaxCents * total / subtotal);
+  const refund = await stripeRequest("/v1/refunds", { payment_intent: session.payment_intent, amount, metadata: args.metadata }, args.idempotencyKey);
+  return { id: String(refund.id), amountCents: amount };
 }
 
 /** Sessions created before Stripe Tax launched must not be resumed. */
