@@ -12,6 +12,7 @@ import { REGION_CURRENCY, regionForCountry } from "./currency";
 import { MOVEMENT_FEES } from "./pricing";
 import { isStripeConfigured } from "./stripe";
 import * as movements from "./movements";
+import * as training from "./movementTraining";
 import { MovementError, type Movement } from "./movements";
 
 type LeaderRequest = Request & { movement?: Movement };
@@ -107,7 +108,8 @@ export function registerMovementRoutes(app: Express) {
 
   app.get("/api/movement/me", requireLeader, handle(async (req, res) => {
     await movements.refreshPayments(req.movement.id);
-    res.json(await movements.movementView((await movements.getMovement(req.movement.id))!));
+    const m = (await movements.getMovement(req.movement.id))!;
+    res.json({ ...await movements.movementView(m), training: await training.trainingView(m, true) });
   }));
   app.post("/api/movement/code", requireLeader, handle(async (req, res) => { await movements.replaceCode(req.movement); res.json({ ok: true }); }));
   app.delete("/api/movement/churches/:churchId", requireLeader, handle(async (req, res) => { await movements.removeChurch(req.movement.id, String(req.params.churchId)); res.json({ ok: true }); }));
@@ -115,6 +117,7 @@ export function registerMovementRoutes(app: Express) {
     const cycle = await movements.startNextCycle(req.movement);
     res.json({ checkoutUrl: await movements.openSetupCheckout(req.movement, cycle.id, originOf(req)) });
   }, CHECKOUT_FAILED));
+  app.post("/api/movement/training", requireLeader, handle(async (req, res) => res.json({ checkoutUrl: await training.openTrainingCheckout(req.movement, Number(req.body?.people), originOf(req)) }), CHECKOUT_FAILED));
   app.post("/api/movement/cycles/:id/checkout", requireLeader, handle(async (req, res) => res.json({ checkoutUrl: await movements.openSetupCheckout(req.movement, String(req.params.id), originOf(req)) }), CHECKOUT_FAILED));
   app.post("/api/movement/cycles/:id/extend", requireLeader, handle(async (req, res) => { await movements.extendCycle(req.movement, String(req.params.id)); res.json({ ok: true }); }));
   app.post("/api/movement/cycles/:id/refund", requireLeader, handle(async (req, res) => { await movements.requestRefund(req.movement, String(req.params.id)); res.json({ ok: true }); }));
@@ -159,7 +162,7 @@ export function registerAdminMovementRoutes(app: Express) {
     await logAdminActivity((req as AdminRequest).admin ?? null, label, detail ? `${m.name}: ${detail}` : m.name).catch(() => {});
     res.json({ ok: true, ...(detail ? { detail } : {}) });
   });
-  app.get("/api/admin/movements", handle(async (_req, res) => res.json({ movements: await movements.adminMovementList() })));
+  app.get("/api/admin/movements", handle(async (_req, res) => res.json({ movements: await Promise.all((await movements.adminMovementList()).map(async (m) => ({ ...m, training: await training.trainingView((await movements.getMovement(m.id))!) }))) })));
   app.post("/api/admin/movements/:id/churches", act("Asked a church to join a movement", async (req, m) => {
     const { emailed } = await movements.inviteExistingChurch(m, String(req.body?.churchId ?? ""));
     return emailed ? "Confirmation email sent" : "The church was added, but the confirmation email could not be sent. Please try again.";
@@ -171,6 +174,13 @@ export function registerAdminMovementRoutes(app: Express) {
     if (adminId && !facilitator) throw new MovementError(400, "That facilitator isn't an active administrator.");
     await movements.setMovementFacilitator(m, adminId);
     return facilitator?.name ?? "unassigned";
+  }));
+  app.post("/api/admin/movements/:id/facilitators", act("Added a movement's trained facilitator", async (req, m) => training.addMovementFacilitator(m, String(req.body?.adminId ?? ""))));
+  app.delete("/api/admin/movements/:id/facilitators/:adminId", act("Removed a movement's facilitator", async (req, m) => training.removeMovementFacilitator(m, String(req.params.adminId))));
+  app.patch("/api/admin/movements/:id/trainings/:trainingId", act("Recorded a training session", async (req, m) => {
+    const parsed = z.object({ heldOn: isoDay.nullable() }).safeParse(req.body);
+    if (!parsed.success) throw new MovementError(400, "Enter a valid date.");
+    await training.setTrainingHeld(m, String(req.params.trainingId), parsed.data.heldOn);
   }));
   app.post("/api/admin/movements/cycles/:id/setup-paid", act("Recorded a movement setup fee", async (req) => movements.markSetupPaid(String(req.params.id))));
   app.post("/api/admin/movements/cycles/:id/balance-paid", act("Recorded a movement balance", async (req) => movements.markBalancePaid(String(req.params.id))));

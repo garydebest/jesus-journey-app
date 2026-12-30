@@ -39,6 +39,9 @@ import * as multiSite from "./multiSite";
 import { canAccessChurch, facilitatorWave, isOwner, limitFacilitators } from "./facilitatorAccess";
 import * as movements from "./movements";
 import { registerAdminMovementRoutes, registerMovementRoutes } from "./movementRoutes";
+import * as payouts from "./payouts";
+import { recordTrainingPayment } from "./movementTraining";
+import { registerAdminPayoutRoutes, registerPayoutRoutes } from "./payoutRoutes";
 import { MOVEMENT_CODE_MESSAGE, isMovementCode } from "@shared/movements";
 import * as adminAccounts from "./adminAccounts";
 import * as team from "./churchTeam";
@@ -148,6 +151,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
   });
 
   registerMovementRoutes(app);
+  registerPayoutRoutes(app);
 
   // -------------------------------------------------------------------
   // Church self-serve auth
@@ -1309,6 +1313,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
   // their assigned churches and permitted actions (server/facilitatorAccess.ts).
   app.use("/api/admin", requireAdminAuth, limitFacilitators);
   registerAdminMovementRoutes(app);
+  registerAdminPayoutRoutes(app);
   const waveFor = (req: any, wave: any) => isOwner((req as AdminRequest).admin) ? adminWave(wave) : facilitatorWave(adminWave(wave));
 
   // Record who did what for every administrator action on a church survey
@@ -1789,6 +1794,18 @@ export async function registerRoutes(httpServer: Server, app: Express) {
       if (wave.status !== "closed") return res.status(409).json({ message: "The results debrief follows survey closure." });
       update.debriefCompletedAt = p.debriefCompleted ? (wave.debriefCompletedAt ?? new Date()) : null;
     }
+    // What a facilitator is owed is saved first, so a completed debrief can never be missed.
+    try {
+      if (update.orientationCompletedAt || (update.debriefCompletedAt && !wave.debriefCompletedAt)) {
+        const church = await storage.getChurchById(wave.churchId);
+        if (church && update.orientationCompletedAt) await payouts.recordOrientation(wave.id, church.assignedAdminId ?? null);
+        if (church && update.debriefCompletedAt) await payouts.recordEarning(wave, church);
+      }
+      if (update.debriefCompletedAt === null && wave.debriefCompletedAt) await payouts.withdrawEarning(wave.id);
+    } catch (err) {
+      if (err instanceof payouts.PayoutError) return res.status(err.status).json({ message: err.message });
+      throw err;
+    }
     const updated = await storage.updateWaveJourney(wave.id, update);
     if (update.orientationCompletedAt) void onOrientationCompleted(wave.id);
     if (update.debriefCompletedAt && !wave.debriefCompletedAt) void onDebriefCompleted(wave.id);
@@ -2086,6 +2103,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
           }
           if (wave) void onWavePaid(wave.id); // idempotent: sends at most once per survey
           else if (session.metadata?.movementCycleId) await movements.recordSetupPayment(session);
+          else if (session.metadata?.movementTrainingId) await recordTrainingPayment(session);
         }
       }
       if (event.type === "invoice.paid") {
@@ -2118,7 +2136,9 @@ export async function registerRoutes(httpServer: Server, app: Express) {
       try { unusedAccounts = await runUnusedAccountSweep(); } catch (err: any) { unusedAccounts = { error: String(err?.message ?? err) }; }
       let movementCycles: Awaited<ReturnType<typeof movements.runMovementSweep>> | { error: string };
       try { movementCycles = await movements.runMovementSweep(); } catch (err: any) { movementCycles = { error: String(err?.message ?? err) }; }
-      res.json({ ...result, journey, unusedAccounts, movementCycles });
+      let facilitatorPayouts: Awaited<ReturnType<typeof payouts.runPayoutSweep>> | { error: string };
+      try { facilitatorPayouts = await payouts.runPayoutSweep(); } catch (err: any) { facilitatorPayouts = { error: String(err?.message ?? err) }; }
+      res.json({ ...result, journey, unusedAccounts, movementCycles, facilitatorPayouts });
     } catch (err: any) {
       console.error("Reminder sweep error:", err?.message ?? err);
       res.status(500).json({ message: "Reminder sweep failed" });
