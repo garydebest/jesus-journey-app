@@ -69,7 +69,7 @@ const stub = createServer(async (req, res) => {
 });
 await new Promise<void>((r) => stub.listen(0, "127.0.0.1", r));
 const stubUrl = `http://127.0.0.1:${(stub.address() as any).port}`;
-Object.assign(process.env, { SUPABASE_URL: stubUrl, SUPABASE_SERVICE_ROLE_KEY: "synthetic-local-storage-emulator-only", CUSTOM_CRED_API_STRIPE_COM_URL: stubUrl, CUSTOM_CRED_API_STRIPE_COM_TOKEN: "sk_test_stub", APP_BASE_URL: "https://app.example.test" });
+Object.assign(process.env, { SUPABASE_URL: stubUrl, SUPABASE_SERVICE_ROLE_KEY: "synthetic-local-storage-emulator-only", CUSTOM_CRED_API_STRIPE_COM_URL: stubUrl, CUSTOM_CRED_API_STRIPE_COM_TOKEN: "sk_test_stub", APP_BASE_URL: "https://app.example.test", CAMPUS_DEBRIEF_CALENDLY_URL: "https://calendly.example.test/campus" });
 
 const { ensureBootstrapped, pool, storage } = await import("../server/storage");
 const { registerRoutes } = await import("../server/routes");
@@ -117,6 +117,7 @@ await test("price is the combined standard price plus campus and debrief fees", 
   assert.equal(wave.priceCents, 79900 + 80000 + 40000);
   assert.equal(wave.minSampleSize, 220);
   assert.ok((await refresh()).campuses.every((c: any) => c.joinCode === null), "no codes before payment");
+  assert.ok(wave.campuses.every((c: any) => c.debriefBookingUrl === null), "no debrief link before payment");
   s.payment_status = "paid"; s.payment_intent = "pi_ms";
   assert.equal((await call("GET", `/api/waves/${wave.id}/payment-status`, undefined, holder)).json.wave.paymentStatus, "paid");
   sites = (await refresh()).campuses;
@@ -191,6 +192,11 @@ await test("the church can open campus reports but not campus review files", asy
   assert.equal((await call("GET", link.json.url)).buf.subarray(0, 5).toString(), "%PDF-");
   assert.equal((await call("GET", `/api/waves/${wave.id}/campuses/${sites[1].id}/pdf-link?kind=facilitator`, undefined, holder)).status, 400);
 });
+await test("the campus debrief link is sent only for a paid debrief that is ready to book", async () => {
+  const link = "https://calendly.example.test/campus";
+  assert.deepEqual((await refresh()).campuses.map((c: any) => c.debriefBookingUrl), [link, null, null, null]);
+  assert.ok(!(await call("GET", "/api/config/booking")).text.includes(link), "never in the public booking settings");
+});
 await test("a campus leader reaches only their campus and the overall report", async () => {
   const w = `/api/waves/${wave.id}`, own = `${w}/campuses/${sites[0].id}`, other = `${w}/campuses/${sites[1].id}`;
   for (const p of ["/api/churches/me", w, `${w}/report`, `${w}/report.pdf`, `${w}/pdf-link?kind=report`, `${own}/report.pdf`, `${own}/comments-report.pdf`, `${own}/pdf-link?kind=comments`]) assert.equal((await call("GET", p, undefined, leader)).status, 200, p);
@@ -206,6 +212,7 @@ await test("Admin opens every campus file and records the campus debrief", async
   const entry = (await call("GET", "/api/admin/churches", undefined, admin)).json.churches.flatMap((c: any) => c.waves).find((e: any) => e.wave.id === wave.id);
   assert.deepEqual(entry.campuses.map((c: any) => c.refundDueCents), [0, 0, 40000, 20000]);
   assert.ok(entry.campuses[0].debriefCompletedAt);
+  assert.equal((await refresh()).campuses[0].debriefBookingUrl, null, "gone once booked");
 });
 await test("a campus refund includes tax, is made once, and a refusal records nothing", async () => {
   const p = (i: number) => `/api/admin/waves/${wave.id}/campuses/${sites[i].id}/refund`;

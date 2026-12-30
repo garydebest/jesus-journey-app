@@ -1,6 +1,6 @@
 // Multi-site churches: campus entry at purchase, campus codes and progress, campus
 // reports, and the campus leader's own dashboard.
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -14,7 +14,7 @@ import { readableError } from "./SurveyPlanner";
 
 export interface CampusMeta {
   id: string; campusId: string; name: string; adults: number; leaderName: string | null; leaderEmail: string | null;
-  joinCode: string | null; count: number; debriefPurchased: boolean; debriefBookedAt: string | null; debriefCompletedAt: string | null;
+  joinCode: string | null; count: number; debriefPurchased: boolean; debriefBookingUrl?: string | null; debriefBookedAt: string | null; debriefCompletedAt: string | null;
   reportStatus: "reported" | "below_minimum" | "withheld" | null; hasReportPdf: boolean; hasCommentsReportPdf: boolean; refunded: boolean;
 }
 
@@ -106,11 +106,6 @@ async function openCampusPdf(token: string | null, waveId: string, id: string, k
 /** Campus reports for a closed survey. */
 export function CampusReports({ token, waveId, campuses }: { token: string | null; waveId: string; campuses: CampusMeta[] }) {
   const [error, setError] = useState<string | null>(null);
-  const [booking, setBooking] = useState<{ campusDebriefUrl?: string | null; supportEmail?: string } | null>(null);
-  const needsBooking = campuses.some((c) => c.debriefPurchased && c.reportStatus === "reported" && !c.debriefBookedAt && !c.debriefCompletedAt);
-  useEffect(() => {
-    if (needsBooking) churchApiRequest(token, "GET", "/api/config/booking").then((r) => r.json()).then(setBooking).catch(() => setBooking({}));
-  }, [needsBooking, token]);
   const open = (id: string, kind: "report" | "comments" | "wordcloud") => { setError(null); openCampusPdf(token, waveId, id, kind).catch((e) => setError(readableError(e))); };
   return <section className="border-t pt-4 space-y-3" aria-label="Campus reports" data-testid={`campus-reports-${waveId}`}>
     <h3 className="text-sm font-semibold">{campuses.length === 1 ? "Your campus report" : "Campus reports"}</h3>
@@ -122,7 +117,7 @@ export function CampusReports({ token, waveId, campuses }: { token: string | nul
         <Button size="sm" variant="outline" disabled={!c.hasCommentsReportPdf} onClick={() => open(c.id, "wordcloud")}>Comments Wordcloud (PDF)</Button>
       </div> : c.reportStatus && <p className="text-sm text-muted-foreground">{CAMPUS_STATUS_TEXT[c.reportStatus]}</p>}
       {c.debriefPurchased && c.reportStatus === "reported" && <p className="text-sm">{c.debriefCompletedAt ? "Campus debrief completed." : c.debriefBookedAt ? `Campus debrief booked for ${new Date(c.debriefBookedAt + "T12:00:00").toLocaleDateString()}.`
-        : booking?.campusDebriefUrl ? <a className="underline underline-offset-4" href={booking.campusDebriefUrl} target="_blank" rel="noopener noreferrer">Book your one-hour campus debrief</a>
+        : c.debriefBookingUrl ? <a className="underline underline-offset-4" href={c.debriefBookingUrl} target="_blank" rel="noopener noreferrer">Book your one-hour campus debrief</a>
         : <>To book your one-hour campus debrief, write to <a className="underline underline-offset-4" href="mailto:admin@jesusjourney.life">admin@jesusjourney.life</a>.</>}</p>}
     </li>)}</ul>
     {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
