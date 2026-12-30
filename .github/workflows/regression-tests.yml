@@ -77,6 +77,9 @@ jobs:
       - name: Facilitator training, monthly invoices and Wise batches
         if: matrix.suite == 'mixed'
         run: npx --no-install tsx script/payout-qa.ts
+      - name: Weekly report contents, access, Done and Monday emails
+        if: matrix.suite == 'mixed'
+        run: npx --no-install tsx script/weekly-report-qa.ts
       - name: Movement running total and report rendering
         if: matrix.suite == 'mixed'
         working-directory: server/report-engine

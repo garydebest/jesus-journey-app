@@ -32,8 +32,8 @@ export function PayoutInvoice({ token }: { token: string }) {
             <CardDescription>Invoice {inv.number}, {monthName(inv.month)}</CardDescription></CardHeader>
           <CardContent className="space-y-5 text-sm leading-relaxed">
             <dl className="grid grid-cols-[auto,1fr] gap-x-4 gap-y-1"><dt className="text-muted-foreground">From</dt><dd className="break-words">{inv.payee}{!draft && inv.gstNumber && `, GST/HST ${inv.gstNumber}`}</dd><dt className="text-muted-foreground">To</dt><dd>Gary Best Consulting (Jesus Journey)</dd></dl>
-            <table className="w-full"><caption className="sr-only">Church debriefs on this invoice</caption><tbody>
-              {inv.items.map((i, n) => <tr key={n} className="border-t"><th scope="row" className="py-2 pr-3 text-left font-normal break-words">{i.church}<span className="block text-muted-foreground">Debrief completed {longDate(i.date)}</span></th><td className="py-2 text-right align-top whitespace-nowrap">{money(i.cents, inv.currency)}</td></tr>)}
+            <table className="w-full"><caption className="sr-only">Items on this invoice</caption><tbody>
+              {inv.items.map((i, n) => <tr key={n} className="border-t"><th scope="row" className="py-2 pr-3 text-left font-normal break-words">{i.church}<span className="block text-muted-foreground">{i.referral ? "Church paid" : "Debrief completed"} {longDate(i.date)}</span></th><td className="py-2 text-right align-top whitespace-nowrap">{money(i.cents, inv.currency)}</td></tr>)}
               {tax > 0 && <tr className="border-t"><th scope="row" className="py-2 text-left font-normal">GST (5%)</th><td className="py-2 text-right">{money(tax, inv.currency)}</td></tr>}
               <tr className="border-t font-semibold"><th scope="row" className="py-2 text-left">Total</th><td className="py-2 text-right" data-testid="text-invoice-total">{money(inv.subtotalCents + tax, inv.currency)}</td></tr>
             </tbody></table>

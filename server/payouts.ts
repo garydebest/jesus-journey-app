@@ -11,7 +11,7 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import type { PoolClient } from "pg";
 import type { Church, SurveyWave, WaveCampus } from "@shared/schema";
-import { CAMPUS_DEBRIEF_FEE_CENTS, FACILITATOR_FEE_CENTS, gstOn, monthName, normalizeGst, previousMonth, type InvoiceStatus, type InvoiceView } from "@shared/payouts";
+import { CAMPUS_DEBRIEF_FEE_CENTS, FACILITATOR_FEE_CENTS, REFERRAL_DAYS, REFERRAL_FEES, gstOn, monthName, normalizeGst, previousMonth, referralFee, type InvoiceStatus, type InvoiceView, type ReferralState, type ReferralView } from "@shared/payouts";
 import type { PricingRegion } from "./currency";
 import { appBaseUrl, internalNotificationsEmail } from "./journeyConfig";
 import { layout, type Block } from "./journeyTemplates";
@@ -42,16 +42,19 @@ const totalOf = (i: Invoice) => i.subtotal + i.gst_cents;
 
 // ---- Email ----------------------------------------------------------------------
 /** Sends at most once per key; a failed send can be tried again with the same key. */
-async function send(key: string, to: string, subject: string, name: string, blocks: Block[]): Promise<boolean> {
+export async function sendOnce(key: string, to: string, subject: string, html: string, text: string): Promise<boolean> {
   try {
     const claimed = await pool.query(`INSERT INTO payout_emails (idempotency_key, recipient) VALUES ($1, $2)
       ON CONFLICT (idempotency_key) DO UPDATE SET status = 'pending', error = NULL WHERE payout_emails.status = 'failed' RETURNING 1`, [key, to]);
     if (!claimed.rowCount) return false;
-    const { html, text } = layout(subject, subject, `Hello ${name.trim().split(/\s+/)[0] || "there"},`, blocks, ["Gary Best", "Jesus Journey"]);
     const sent = await sendEmailDetailed({ to, subject, html, text });
     await pool.query("UPDATE payout_emails SET status = $2, error = $3 WHERE idempotency_key = $1", [key, sent.status === "sent" ? "sent" : "failed", sent.status === "sent" ? null : String(sent.error ?? "").slice(0, 300)]);
     return sent.status === "sent";
   } catch (err: any) { console.error("[payout-email]", err?.message ?? err); return false; }
+}
+function send(key: string, to: string, subject: string, name: string, blocks: Block[]): Promise<boolean> {
+  const { html, text } = layout(subject, subject, `Hello ${name.trim().split(/\s+/)[0] || "there"},`, blocks, ["Gary Best", "Jesus Journey"]);
+  return sendOnce(key, to, subject, html, text);
 }
 export const tellGary = (key: string, subject: string, text: string, link?: { label: string; href: string }) => send(`gary:${key}`, internalNotificationsEmail(), `[Jesus Journey] ${subject}`, "Gary",
   [{ kind: "p", text }, { kind: "button", label: link?.label ?? "Open Payouts", href: link?.href ?? `${appBaseUrl()}/#/admin/payouts` }]);
@@ -93,13 +96,13 @@ export async function recordEarning(wave: SurveyWave, church: Church, site?: Wav
 }
 
 /** Called before a debrief is marked not complete. Refuses once the payee has confirmed the invoice. */
-export async function withdrawEarning(waveId: string) {
+export async function withdrawEarning(waveId: string, what = "debrief") {
   await transaction(async (c) => {
     const item = (await c.query("SELECT i.invoice_id, v.status FROM payout_items i LEFT JOIN payout_invoices v ON v.id = i.invoice_id WHERE i.wave_id = $1 FOR UPDATE OF i", [waveId])).rows[0];
     if (!item) return;
     if (item.invoice_id) {
       const status = (await c.query("SELECT status FROM payout_invoices WHERE id = $1 FOR UPDATE", [item.invoice_id])).rows[0].status;
-      if (status !== "draft") throw new PayoutError(409, "This debrief is on an invoice the facilitator has confirmed, so it can no longer be undone here.");
+      if (status !== "draft") throw new PayoutError(409, `This ${what} is on an invoice the facilitator has confirmed, so it can no longer be undone here.`);
     }
     await c.query("DELETE FROM payout_items WHERE wave_id = $1", [waveId]);
     if (item.invoice_id) await c.query("DELETE FROM payout_invoices v WHERE v.id = $1 AND NOT EXISTS (SELECT 1 FROM payout_items i WHERE i.invoice_id = v.id)", [item.invoice_id]);
@@ -108,6 +111,75 @@ export async function withdrawEarning(waveId: string) {
 export async function decideItem(waveId: string, approve: boolean) {
   const done = await pool.query(`UPDATE payout_items SET held_reason = NULL${approve ? "" : ", removed_at = now()"} WHERE wave_id = $1 AND held_reason IS NOT NULL AND removed_at IS NULL AND invoice_id IS NULL`, [waveId]);
   if (!done.rowCount) throw new PayoutError(409, "This payout is no longer waiting for a decision.");
+}
+
+// ---- Referral fees ----------------------------------------------------------------
+const referralItemId = (churchId: string) => `referral:${churchId}`;
+const addDays = (day: string, n: number) => new Date(Date.parse(day + "T00:00:00Z") + n * 86_400_000).toISOString().slice(0, 10);
+const niceDay = (day: string) => new Date(day + "T00:00:00Z").toLocaleDateString("en-US", { timeZone: "UTC", month: "long", day: "numeric", year: "numeric" });
+interface Referral { church_id: string; admin_id: string; recorded_at: Date; church: string; person: string }
+const REFERRAL = "SELECT r.*, c.name AS church, a.name AS person FROM payout_referrals r JOIN churches c ON c.id = r.church_id JOIN admin_users a ON a.id = r.admin_id";
+/** The church's first survey that was paid for. A complimentary survey brings in no payment, so it earns no referral fee. */
+const firstPurchase = (churchId: string) => one<{ status: string; adults: number; paid: Date }>(`SELECT payment_status AS status, min_sample_size AS adults, COALESCE(paid_at::timestamptz, created_at) AS paid FROM survey_waves
+  WHERE church_id = $1 AND payment_status IN ('paid', 'refunded') AND payment_method IS DISTINCT FROM 'complimentary' ORDER BY 3 LIMIT 1`, [churchId]);
+
+/** Adds the fee once the church has paid, or takes it back after a full refund. Safe to repeat. */
+export async function settleReferral(churchId: string) {
+  const r = await one<Referral>(`${REFERRAL} WHERE r.church_id = $1`, [churchId]);
+  if (!r) return;
+  const bought = await firstPurchase(churchId), itemId = referralItemId(churchId), label = `${r.church}, referral fee`;
+  if (!bought) return;
+  if (bought.status === "refunded") {
+    try { await withdrawEarning(itemId, "referral fee"); } catch (err) {
+      if (!(err instanceof PayoutError)) throw err;
+      await tellGary(`referral-refunded:${churchId}`, `A referral fee was invoiced for a refunded survey`, `${r.church}'s first survey was refunded, but ${r.person} has already confirmed the invoice with its referral fee. Please settle this with ${r.person}.`);
+    }
+    return;
+  }
+  const recordedOn = localToday(new Date(r.recorded_at)), paidOn = localToday(new Date(bought.paid));
+  const held = await one("SELECT 1 FROM movement_facilitators WHERE admin_id = $1", [r.admin_id]) ? "A movement provided this facilitator. Referral fees are for facilitators you pay yourself."
+    : new Date(r.recorded_at) > new Date(bought.paid) ? `The referral was recorded after the church paid on ${niceDay(paidOn)}.`
+    : paidOn > addDays(recordedOn, REFERRAL_DAYS) ? `The church paid on ${niceDay(paidOn)}, more than ${REFERRAL_DAYS} days after the referral was recorded.` : null;
+  const cents = referralFee(bought.adults);
+  const added = await pool.query(`INSERT INTO payout_items (wave_id, payee_id, admin_id, church_name, amount_cents, currency, earned_at, held_reason) VALUES ($1,$2,$3,$4,$5,'cad',$6,$7)
+    ON CONFLICT (wave_id) DO NOTHING`, [itemId, await payeeId("facilitator", r.admin_id), r.admin_id, label, cents, bought.paid, held]);
+  if (added.rowCount && held) void tellGary(`held:${itemId}:${new Date(r.recorded_at).getTime()}`, `Please check a referral fee for ${r.church}`, `${formatPrice(cents, "cad")} would be owed to ${r.person}. ${held} Approve or remove it in Payouts.`);
+}
+async function settleReferrals() { for (const r of await all<{ church_id: string }>("SELECT church_id FROM payout_referrals")) await settleReferral(r.church_id); }
+
+/** Owner only. Records who introduced the church and emails that person the written acknowledgement. `adminId` null clears it. */
+export async function setReferral(churchId: string, adminId: string | null): Promise<string> {
+  const church = await one<{ name: string }>("SELECT name FROM churches WHERE id = $1", [churchId]);
+  if (!church) throw new PayoutError(404, "Church not found.");
+  const before = await one<{ admin_id: string }>("SELECT admin_id FROM payout_referrals WHERE church_id = $1", [churchId]);
+  if ((before?.admin_id ?? null) === adminId) return `${church.name}: no change`;
+  const person = adminId ? await one<{ role: string; name: string; email: string }>("SELECT role, name, COALESCE(NULLIF(notice_email, ''), email) AS email FROM admin_users WHERE id = $1 AND disabled_at IS NULL", [adminId]) : null;
+  if (adminId && (!person || person.role === "owner")) throw new PayoutError(400, "Choose a facilitator you pay.");
+  await withdrawEarning(referralItemId(churchId), "referral fee"); // refuses once the invoice is confirmed
+  if (!adminId || !person) { await pool.query("DELETE FROM payout_referrals WHERE church_id = $1", [churchId]); return `${church.name}: referral removed`; }
+  const { recorded_at } = (await one<{ recorded_at: Date }>("INSERT INTO payout_referrals (church_id, admin_id) VALUES ($1, $2) ON CONFLICT (church_id) DO UPDATE SET admin_id = EXCLUDED.admin_id, recorded_at = now() RETURNING recorded_at", [churchId, adminId]))!;
+  const bought = await firstPurchase(churchId), today = localToday(new Date(recorded_at));
+  await settleReferral(churchId);
+  const sent = await send(`referral:${churchId}:${new Date(recorded_at).getTime()}`, person.email, `Your referral of ${church.name} is recorded`, person.name, [
+    { kind: "p", text: `Thank you for introducing ${church.name} to Jesus Journey. We recorded your referral on ${niceDay(today)}.` },
+    { kind: "p", text: bought ? "This church has already bought its first survey, so Gary will check whether a referral fee applies and let you know." : `If the church buys its first survey by ${niceDay(addDays(today, REFERRAL_DAYS))}, we will pay you a referral fee. The fee depends on the number of adults aged 16 and over:` },
+    ...(bought ? [] : [{ kind: "list", items: REFERRAL_FEES.map((f, i) => `${i ? (REFERRAL_FEES[i - 1].max! + 1).toLocaleString("en-US") : "Up to"}${f.max === null ? " or more" : i ? ` to ${f.max.toLocaleString("en-US")}` : ` ${f.max}`} adults: ${formatPrice(f.cents, "cad")}`) } as Block,
+      { kind: "p", text: "It is paid once for each church, on its first paid survey, and is added to your monthly invoice. It is separate from the fee for facilitating a survey." } as Block]),
+  ]);
+  return `${church.name}: referred by ${person.name}${sent ? "" : " (the email could not be sent)"}`;
+}
+
+/** Everyone who can be named, and where each recorded referral stands. */
+export async function adminReferrals(): Promise<{ people: { id: string; name: string }[]; referrals: ReferralView[] }> {
+  const people = await all<{ id: string; name: string }>("SELECT id, name FROM admin_users WHERE role <> 'owner' AND disabled_at IS NULL ORDER BY name");
+  const today = localToday(), referrals: ReferralView[] = [];
+  for (const r of await all<Referral>(REFERRAL)) {
+    const item = await one<{ amount_cents: number; held_reason: string | null; removed_at: Date | null; status: InvoiceStatus | null }>("SELECT i.*, v.status FROM payout_items i LEFT JOIN payout_invoices v ON v.id = i.invoice_id WHERE i.wave_id = $1", [referralItemId(r.church_id)]);
+    const bought = await firstPurchase(r.church_id), recordedOn = localToday(new Date(r.recorded_at)), buyBy = addDays(recordedOn, REFERRAL_DAYS);
+    const state: ReferralState = item ? (item.removed_at ? "removed" : item.held_reason ? "held" : item.status === "paid" ? "paid" : item.status ? "invoiced" : "owed") : bought ? "no_fee" : today > buyBy ? "late" : "waiting";
+    referrals.push({ churchId: r.church_id, adminId: r.admin_id, name: r.person, recordedOn, buyBy, paidOn: bought ? localToday(new Date(bought.paid)) : null, cents: item?.amount_cents ?? null, state });
+  }
+  return { people, referrals };
 }
 
 // ---- Invoices ---------------------------------------------------------------------
@@ -145,7 +217,7 @@ async function emailDrafts() {
     if (!p?.email) continue;
     const age = Math.floor((Date.now() - new Date(i.created_at).getTime()) / 86_400_000), day = [10, 3, 0].find((d) => age >= d)!;
     await send(`draft-${day}:${i.id}`, p.email, `${day ? "Reminder: please" : "Please"} confirm your Jesus Journey invoice for ${monthName(i.month)}`, p.contact, [
-      { kind: "p", text: `We have prepared an invoice for ${p.name} for ${formatPrice(i.subtotal, i.currency)}. It covers the church debriefs completed in ${monthName(i.month)}.` },
+      { kind: "p", text: `We have prepared an invoice for ${p.name} for ${formatPrice(i.subtotal, i.currency)}. It covers your Jesus Journey work in ${monthName(i.month)}. The invoice lists each item.` },
       { kind: "p", text: "Please check it and confirm it. If you are registered for GST/HST, you can add it on the same page. We pay confirmed invoices through Wise." },
       { kind: "booking", label: "Check and confirm invoice", href: invoiceLink(i.id) },
     ]);
@@ -154,8 +226,8 @@ async function emailDrafts() {
 }
 
 async function viewOf(i: Invoice): Promise<InvoiceView> {
-  const items = await all<{ church_name: string; amount_cents: number; day: string }>("SELECT church_name, amount_cents, to_char(earned_at AT TIME ZONE 'America/Vancouver', 'YYYY-MM-DD') AS day FROM payout_items WHERE invoice_id = $1 ORDER BY earned_at", [i.id]);
-  return { id: i.id, number: i.number, month: i.month, status: i.status, payee: i.payee_name, currency: i.currency, items: items.map((x) => ({ church: x.church_name, date: x.day, cents: x.amount_cents })),
+  const items = await all<{ church_name: string; amount_cents: number; day: string; wave_id: string }>("SELECT wave_id, church_name, amount_cents, to_char(earned_at AT TIME ZONE 'America/Vancouver', 'YYYY-MM-DD') AS day FROM payout_items WHERE invoice_id = $1 ORDER BY earned_at", [i.id]);
+  return { id: i.id, number: i.number, month: i.month, status: i.status, payee: i.payee_name, currency: i.currency, items: items.map((x) => ({ church: x.church_name, date: x.day, cents: x.amount_cents, referral: x.wave_id.startsWith("referral:") })),
     subtotalCents: i.subtotal, gstCents: i.gst_cents, totalCents: totalOf(i), gstNumber: i.gst_number, confirmedAt: i.confirmed_at?.toISOString() ?? null, paidAt: i.paid_at?.toISOString() ?? null };
 }
 export async function invoiceForToken(token: string): Promise<InvoiceView> {
@@ -275,6 +347,7 @@ export async function runPayoutSweep(now = false, today = localToday()): Promise
         await tellGary(`failed:${name}:${today}`, "Payouts need attention", `Today's ${name} step did not finish and will be tried again tomorrow. No money has moved. The error was: ${message.slice(0, 200)}`);
       }
     };
+    await step("referral", settleReferrals);
     await step("invoice", () => draftInvoices(today));
     await step("email", emailDrafts);
     if (wise.isWiseConfigured()) {
@@ -289,7 +362,7 @@ export async function runPayoutSweep(now = false, today = localToday()): Promise
 
 // ---- Admin ---------------------------------------------------------------------------
 export async function adminPayouts() {
-  const [items, payees, invoices, totals] = await Promise.all([
+  const [items, payees, invoices, totals, owed] = await Promise.all([
     all<any>(`SELECT i.wave_id AS "id", i.church_name AS "church", i.amount_cents AS "cents", i.currency, i.held_reason AS "held", to_char(i.earned_at AT TIME ZONE 'America/Vancouver', 'YYYY-MM-DD') AS "date", COALESCE(m.name, a.name) AS "payee"
       FROM payout_items i JOIN payout_payees p ON p.id = i.payee_id LEFT JOIN movements m ON p.kind = 'movement' AND m.id = p.ref_id LEFT JOIN admin_users a ON p.kind = 'facilitator' AND a.id = p.ref_id
       WHERE i.invoice_id IS NULL AND i.removed_at IS NULL ORDER BY i.earned_at`),
@@ -298,8 +371,13 @@ export async function adminPayouts() {
     all<any>(`SELECT to_char(v.paid_at AT TIME ZONE 'America/Vancouver', 'YYYY-MM') AS "month", v.payee_name AS "payee", v.currency, sum(v.gst_cents)::int AS "gstCents", sum(v.paid_cad_cents)::int AS "cadCents",
         sum((SELECT COALESCE(sum(amount_cents), 0) FROM payout_items x WHERE x.invoice_id = v.id))::int AS "feeCents"
       FROM payout_invoices v WHERE v.status = 'paid' GROUP BY 1, 2, 3 ORDER BY 1 DESC, 2`),
+    // Earned and not yet paid, by the month it was earned. Held items are left out until they are approved.
+    all<any>(`SELECT to_char(i.earned_at AT TIME ZONE 'America/Vancouver', 'YYYY-MM') AS "month", COALESCE(m.name, a.name, 'Removed account') AS "payee", i.currency,
+        COALESCE(sum(i.amount_cents) FILTER (WHERE i.wave_id NOT LIKE 'referral:%'), 0)::int AS "debriefCents", COALESCE(sum(i.amount_cents) FILTER (WHERE i.wave_id LIKE 'referral:%'), 0)::int AS "referralCents", sum(i.amount_cents)::int AS "cents"
+      FROM payout_items i JOIN payout_payees p ON p.id = i.payee_id LEFT JOIN movements m ON p.kind = 'movement' AND m.id = p.ref_id LEFT JOIN admin_users a ON p.kind = 'facilitator' AND a.id = p.ref_id LEFT JOIN payout_invoices v ON v.id = i.invoice_id
+      WHERE i.removed_at IS NULL AND i.held_reason IS NULL AND v.status IS DISTINCT FROM 'paid' GROUP BY 1, 2, 3 ORDER BY 1 DESC, 2`),
   ]);
-  return { wiseConnected: wise.isWiseConfigured(), items, invoices: await Promise.all(invoices.map(viewOf)), totals,
+  return { wiseConnected: wise.isWiseConfigured(), items, invoices: await Promise.all(invoices.map(viewOf)), totals, owed,
     payees: payees.map((p) => ({ id: p.id, name: p.name, kind: p.kind, gstNumber: p.gst_number, wiseRecipientId: p.wise_recipient_id, wiseRecipient: p.wise_recipient_label })) };
 }
 /** What a movement leader sees about its own credits. */

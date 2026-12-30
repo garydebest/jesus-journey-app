@@ -63,7 +63,7 @@ await test("eligibility: empty and unpaid accounts are deletable; paid and admin
 await test("non-owner admins and signed-out callers cannot delete", async () => {
   assert.equal((await call("DELETE", `/api/admin/churches/${empty.id}`, undefined, facilitator)).status, 403);
   assert.equal((await call("DELETE", `/api/admin/churches/${empty.id}`)).status, 401);
-  assert.equal((await call("GET", `/api/admin/churches/${empty.id}/deletable`, undefined, facilitator)).json.canDelete, false);
+  assert.equal((await call("GET", `/api/admin/churches/${empty.id}/deletable`, undefined, facilitator)).status, 403);
   assert.ok(await exists(empty.id));
 });
 

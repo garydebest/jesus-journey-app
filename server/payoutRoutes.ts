@@ -36,6 +36,8 @@ export function registerAdminPayoutRoutes(app: Express) {
   });
   app.get("/api/admin/payouts", handle(async (_req, res) => res.json(await payouts.adminPayouts())));
   app.get("/api/admin/payouts/wise-recipients", handle(async (_req, res) => res.json({ recipients: await listRecipients() })));
+  app.get("/api/admin/referrals", handle(async (_req, res) => res.json(await payouts.adminReferrals())));
+  app.put("/api/admin/referrals/:id", act("Recorded a referral", (req) => payouts.setReferral(String(req.params.id), req.body?.adminId ? String(req.body.adminId) : null)));
   app.post("/api/admin/payouts/run", act("Updated payouts", async () => {
     const { drafted, errors } = await payouts.runPayoutSweep(true);
     if (errors.length) throw new PayoutError(502, errors.join(" "));

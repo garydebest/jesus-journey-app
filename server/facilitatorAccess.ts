@@ -39,7 +39,8 @@ const FACILITATOR_WAVE_ACTIONS = new Set([
 /** Campus reports and debrief dates on an assigned multi-site church's survey. */
 const FACILITATOR_CAMPUS_ACTIONS = /^(GET campuses\/[^/]+\/(report|comments-report|comments-wordcloud|survey-review|facilitator)\.pdf|PATCH campuses\/[^/]+\/debrief)$/;
 /** Lists that filter their own results by assignment. */
-const FACILITATOR_LISTS = new Set(["GET churches", "GET overview"]);
+// The weekly list also checks each Done against the same assignment (server/weeklyReport.ts).
+const FACILITATOR_LISTS = new Set(["GET churches", "GET overview", "GET weekly", "POST weekly/done"]);
 
 export async function limitFacilitators(req: Request, res: Response, next: NextFunction) {
   const admin = (req as AdminRequest).admin;

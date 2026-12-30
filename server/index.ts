@@ -129,6 +129,9 @@ app.use((req, res, next) => {
     },
     () => {
       log(`serving on port ${port}`);
+      // Weekly report: Mondays from 6:00 a.m. Pacific. The daily cron repeats this, and each person gets it once.
+      const weeklyTick = () => import("./weeklyReport").then((w) => w.sendWeeklyReports()).catch((err) => console.error("[weekly]", err?.message ?? err));
+      setInterval(weeklyTick, 10 * 60_000).unref();
     },
   );
 })();

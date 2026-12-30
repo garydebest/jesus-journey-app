@@ -221,6 +221,7 @@ export const onWavePaid = (waveId: string) => safely("payment trigger", async ()
   if (!ctx || ctx.wave.paymentStatus !== "paid") return;
   await sendClientEmail("purchase_confirmed", ctx.church, ctx.wave, "once");
   await sendInternalEmail("internal_new_purchase", ctx.church, ctx.wave, "once");
+  await (await import("./payouts")).settleReferral(ctx.church.id); // a recorded referral fee becomes owed; the daily run repeats this
 });
 
 export const onOrientationCompleted = (waveId: string) => safely("orientation trigger", async () => {

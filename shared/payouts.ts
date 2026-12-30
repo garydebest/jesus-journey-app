@@ -11,6 +11,17 @@ export const FACILITATOR_FEE_CENTS = 30000;
 /** What Gary pays for leading one paid campus debrief (December 29, 2026). */
 export const CAMPUS_DEBRIEF_FEE_CENTS = 20000;
 
+/** Paid once, on a church's first survey, to the facilitator who introduced it (Canadian dollars, by adults 16+). */
+export const REFERRAL_FEES: { max: number | null; cents: number }[] = [
+  { max: 200, cents: 5000 }, { max: 400, cents: 10000 }, { max: 700, cents: 20000 },
+  { max: 1200, cents: 30000 }, { max: 1500, cents: 40000 }, { max: null, cents: 50000 },
+];
+export const referralFee = (adults: number) => REFERRAL_FEES.find((f) => f.max === null || adults <= f.max)!.cents;
+/** The church must buy within this many days of the referral being recorded. */
+export const REFERRAL_DAYS = 90;
+export type ReferralState = "waiting" | "late" | "no_fee" | "held" | "owed" | "invoiced" | "paid" | "removed";
+export interface ReferralView { churchId: string; adminId: string; name: string; recordedOn: string; buyBy: string; paidOn: string | null; cents: number | null; state: ReferralState }
+
 /** Gary's business address is in British Columbia, so a registered supplier charges 5% GST. */
 export const GST_RATE = 0.05;
 export const gstOn = (cents: number) => Math.round(cents * GST_RATE);
@@ -30,7 +41,7 @@ export const monthName = (month: string) => new Date(month + "-01T00:00:00Z").to
 export type InvoiceStatus = "draft" | "confirmed" | "batched" | "paid";
 export interface InvoiceView {
   id: string; number: string; month: string; status: InvoiceStatus; payee: string; currency: string;
-  items: { church: string; date: string; cents: number }[];
+  items: { church: string; date: string; cents: number; referral: boolean }[];
   subtotalCents: number; gstCents: number; totalCents: number; gstNumber: string | null; confirmedAt: string | null; paidAt: string | null;
 }
 export interface TrainingView {

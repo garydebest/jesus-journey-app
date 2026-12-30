@@ -49,6 +49,7 @@ await test("facilitator lists contain only assigned churches; the owner sees all
   const f = (await call("GET", "/api/admin/churches", fac)).json.churches;
   assert.deepEqual(f.map((g: any) => g.church.id), [mine]);
   assert.deepEqual((await call("GET", "/api/admin/overview", fac)).json.waves.map((w: any) => w.wave.id), [`w-${mine}`]);
+  assert.ok(!(await call("GET", "/api/admin/weekly", fac)).text.includes(other));
   const o = (await call("GET", "/api/admin/churches", owner)).json.churches.map((g: any) => g.church.id);
   assert.ok(o.includes(mine) && o.includes(other));
 });
@@ -68,13 +69,13 @@ for (const layer of ((app as any).router ?? (app as any)._router).stack) {
   for (const m of Object.keys(layer.route.methods)) routes.push({ method: m.toUpperCase(), path: layer.route.path });
 }
 const signIn = /^\/api\/admin\/(login|forgot-password|reset-password|confirm-email|logout|me)(\/|$)/;
-const lists = ["/api/admin/churches", "/api/admin/overview"];
+const lists = ["/api/admin/churches", "/api/admin/overview", "/api/admin/weekly"];
 await test("no admin route lets a facilitator reach an unassigned church", async () => {
   assert.ok(routes.length > 40, `found ${routes.length} routes`);
   for (const r of routes.filter((x) => !signIn.test(x.path) && !(x.method === "GET" && lists.includes(x.path)))) {
     const id = r.path.includes("/waves/") ? `w-${other}` : other;
     const res = await call(r.method, r.path.replace(":id", id).replace(/:\w+/g, "x"), fac);
-    assert.ok([403, 404].includes(res.status) && [NOT_FOUND, OWNER_ONLY].includes(res.json.message), `${r.method} ${r.path} → ${res.status} ${res.text.slice(0, 100)}`);
+    assert.ok([403, 404].includes(res.status) && [NOT_FOUND, OWNER_ONLY, "That item is no longer on your list."].includes(res.json.message), `${r.method} ${r.path} → ${res.status} ${res.text.slice(0, 100)}`);
   }
   const { rows } = await pool.query(`SELECT count(*)::int n FROM churches WHERE id = $1`, [other]);
   assert.equal(rows[0].n, 1);
