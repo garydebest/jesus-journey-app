@@ -522,7 +522,7 @@ export async function registerRoutes(httpServer: Server, app: Express) {
         metadata: { waveId: wave.id, churchId: church.id, sizeTier: tier, pricingRegion: region },
         extraItems: sites ? [
           { name: "Campus reports", amountCents: campusCents, quantity: sites.length },
-          { name: "Campus debriefs (one hour each)", amountCents: campusDebriefCents, quantity: debriefs },
+          { name: "Campus debriefs (two hours each)", amountCents: campusDebriefCents, quantity: debriefs },
         ] : undefined,
       });
       await storage.setWaveCheckoutSession(wave.id, session.id);

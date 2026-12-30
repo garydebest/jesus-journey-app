@@ -43,7 +43,7 @@ export function MovementApp({ initialMode = "login" }: { initialMode?: Mode }) {
 
 function Auth({ mode, notice, setMode, onToken }: { mode: Mode; notice: string | null; setMode: (m: Mode) => void; onToken: (t: string) => void }) {
   const [, setLocation] = useLocation();
-  const [f, setF] = useState({ name: "", country: "", leaderName: "", leaderEmail: "", password: "", expectedChurches: "", startsOn: todayIso() });
+  const [f, setF] = useState({ name: "", country: "", leaderName: "", leaderEmail: "", password: "", expectedChurches: "", startsOn: todayIso(), pilotCode: "" });
   const [price, setPrice] = useState<{ country: string; fees: MovementFees; currency: string } | null>(null);
   const [error, setError] = useState<string | null>(null), [sent, setSent] = useState<string | null>(null), [busy, setBusy] = useState(false);
   const countries = useMemo(countryOptions, []);
@@ -56,12 +56,13 @@ function Auth({ mode, notice, setMode, onToken }: { mode: Mode; notice: string |
   }, [f.country]);
   const shown = price?.country === f.country ? price : null;
   async function submit(e: React.FormEvent) {
-    e.preventDefault(); setError(null); setBusy(true);
+    e.preventDefault(); setError(null); setSent(null); setBusy(true);
     try {
       if (mode === "forgot") setSent((await api(null, "POST", "/api/movement/forgot-password", { email: f.leaderEmail })).message);
       else if (mode === "login") onToken((await api(null, "POST", "/api/movement/login", { email: f.leaderEmail, password: f.password })).token);
       else {
-        const { token, movement } = await api(null, "POST", "/api/movement/signup", f);
+        const { token, movement, message } = await api(null, "POST", "/api/movement/signup", f);
+        if (!token) { setSent(message); return; }
         try {
           const { checkoutUrl } = await api(token, "POST", `/api/movement/cycles/${movement.cycles[0].id}/checkout`, {});
           if (checkoutUrl) { window.location.href = checkoutUrl; return; }
@@ -97,9 +98,11 @@ function Auth({ mode, notice, setMode, onToken }: { mode: Mode; notice: string |
                   {field("expectedChurches", "Churches you expect", { type: "number", min: 3, max: 5000, inputMode: "numeric" })}
                   {field("startsOn", "Cycle start date", { type: "date", min: todayIso() })}
                 </div>
-                {f.startsOn && <p className="text-xs text-muted-foreground leading-relaxed">Your first cycle runs for 12 months, to {longDate(cycleEnd(f.startsOn, 12))}. Later cycles run for 24 months. At least three churches must finish for a movement report.</p>}
+                <div>{field("pilotCode", "Movement code from a pilot (optional)", { required: false, maxLength: 40, placeholder: "MOVE-", autoCapitalize: "characters", autoComplete: "off" })}
+                  <p className="mt-1.5 text-xs text-muted-foreground">If some of your churches have already taken part, enter their code. Your pilot churches and results will be kept.</p></div>
+                {f.startsOn && !f.pilotCode.trim() && <p className="text-xs text-muted-foreground leading-relaxed">Your first cycle runs for 12 months, to {longDate(cycleEnd(f.startsOn, 12))}. Later cycles run for 24 months. At least three churches must finish for a movement report.</p>}
                 <p className="text-xs text-muted-foreground leading-relaxed" data-testid="text-movement-size-note">Your price depends on the number of churches, not their size. Each church chooses its own size when it pays: its average attendance aged 16+, plus 50%. For example, 100 becomes 150.</p>
-                {shown && <div className="rounded-lg border bg-muted/40 p-4 space-y-3" data-testid="movement-price">
+                {shown && !f.pilotCode.trim() && <div className="rounded-lg border bg-muted/40 p-4 space-y-3" data-testid="movement-price">
                   <p className="flex justify-between gap-3 text-sm font-semibold"><span>Setup fee, due today</span><span>{money(shown.fees.setup * 100, shown.currency)}</span></p>
                   <BalanceTable fees={shown.fees} currency={shown.currency} />
                   <p className="text-xs text-muted-foreground">Any tax is added at checkout. Includes a two-hour debrief for movement leaders.</p>
@@ -107,7 +110,7 @@ function Auth({ mode, notice, setMode, onToken }: { mode: Mode; notice: string |
               </>}
               {error && <Alert variant="destructive" data-testid="alert-movement-error"><AlertDescription>{error}</AlertDescription></Alert>}
               {sent && <Alert><AlertDescription>{sent}</AlertDescription></Alert>}
-              <Button type="submit" className="w-full" disabled={busy} data-testid="button-movement-submit">{busy ? "Please wait..." : mode === "signup" ? "Continue to payment" : mode === "forgot" ? "Email me a reset link" : "Sign in"}</Button>
+              <Button type="submit" className="w-full" disabled={busy} data-testid="button-movement-submit">{busy ? "Please wait..." : mode === "signup" ? f.pilotCode.trim() ? "Continue with your pilot" : "Continue to payment" : mode === "forgot" ? "Email me a reset link" : "Sign in"}</Button>
             </form>
             <div className="mt-4 flex flex-col items-center gap-2 text-sm text-muted-foreground">
               {mode === "login" && <button className={link} onClick={() => setMode("forgot")}>Forgot password?</button>}
@@ -143,7 +146,7 @@ function Dashboard({ token, onSignedOut }: { token: string; onSignedOut: (messag
   const pay = (url: string) => run("pay", async () => { const { checkoutUrl } = await api(token, "POST", url, {}); if (checkoutUrl) window.location.href = checkoutUrl; });
   if (!view) return <main className="min-h-screen grid place-items-center bg-background p-6 text-sm text-muted-foreground">{error ? <div className="space-y-3 text-center"><p>{error}</p><Button variant="outline" onClick={() => { setError(null); void load(); }}>Try again</Button></div> : "Loading your movement..."}</main>;
 
-  const cycles = [...view.cycles].reverse(), open = view.cycles.find((c) => c.status === "open");
+  const cycles = [...view.cycles].reverse(), open = view.cycles.find((c) => c.status === "open" || c.status === "pilot");
   return (
     <div className="min-h-screen bg-background">
       <header className="border-b"><div className="max-w-4xl mx-auto px-4 py-4 flex items-center justify-between gap-4"><JJBrandLockup logoClassName="h-8 w-12" />
@@ -157,7 +160,7 @@ function Dashboard({ token, onSignedOut }: { token: string; onSignedOut: (messag
           onRefund={() => { if (window.confirm("Refund your setup fee? This cycle will end, and its combined totals will be deleted. Each church keeps its own reports.")) void run("refund", () => api(token, "POST", `/api/movement/cycles/${c.id}/refund`, {})); }}
           onPdf={(kind) => { setError(null); openInTab(async () => API_BASE + (await api(token, "GET", `/api/movement/cycles/${c.id}/pdf-link?kind=${kind}`)).url).catch(fail); }} />)}
 
-        {view.canStartNextCycle && !view.cycles.some((c) => c.status === "pending_payment") && <Card><CardHeader><CardTitle className="text-lg">Start your next cycle</CardTitle><CardDescription>It runs for 24 months at the same prices. Your churches stay connected.</CardDescription></CardHeader>
+        {view.canStartNextCycle && !view.cycles.some((c) => c.status === "pending_payment" || c.status === "pilot") && <Card><CardHeader><CardTitle className="text-lg">Start your next cycle</CardTitle><CardDescription>It runs for 24 months at the same prices. Your churches stay connected.</CardDescription></CardHeader>
           <CardContent><Button onClick={() => pay("/api/movement/cycles")} disabled={!!busy}>Pay the {money(view.fees.setup * 100, view.currency)} setup fee</Button></CardContent></Card>}
 
         {view.code && open && view.invitation && <Card data-testid="card-movement-code">
@@ -176,7 +179,7 @@ function Dashboard({ token, onSignedOut }: { token: string; onSignedOut: (messag
             {c.removable && <Button variant="ghost" size="sm" disabled={!!busy} aria-label={`Remove ${c.name}`} onClick={() => { if (window.confirm(`Remove ${c.name} from your movement? Its account and its own survey are not affected.`)) void run("remove", () => api(token, "DELETE", `/api/movement/churches/${c.churchId}`)); }}>Remove</Button>}
           </li>)}</ul></CardContent>}</Card>}
 
-        {view.code && view.training && <TrainingCard t={view.training} currency={view.currency} busy={!!busy} onPay={(people) => run("training", async () => { const { checkoutUrl } = await api(token, "POST", "/api/movement/training", { people }); if (checkoutUrl) window.location.href = checkoutUrl; })} />}
+        {view.code && view.training && view.cycles.some((c) => c.status !== "pending_payment" && c.status !== "pilot") && <TrainingCard t={view.training} currency={view.currency} busy={!!busy} onPay={(people) => run("training", async () => { const { checkoutUrl } = await api(token, "POST", "/api/movement/training", { people }); if (checkoutUrl) window.location.href = checkoutUrl; })} />}
 
         <Card><CardHeader><CardTitle className="text-lg">Leading Jesus Journey across your movement</CardTitle></CardHeader><CardContent className="space-y-4 text-sm leading-relaxed">
           <ol className="list-decimal pl-5 space-y-2">
@@ -218,6 +221,9 @@ function CycleCard({ c, view, busy, onPay, onExtend, onRefund, onPdf }: { c: Cyc
     <CardContent className="space-y-4 text-sm leading-relaxed">
       {c.status === "pending_payment" ? <><p>Pay the setup fee of {money(c.setupCents, c.currency)} plus any tax to receive your movement code.</p><Button onClick={onPay} disabled={!!busy} data-testid="button-pay-setup">{busy === "pay" ? "Please wait..." : "Pay the setup fee"}</Button></> : <>
         <dl className="grid grid-cols-3 gap-4"><Stat label="Signed up and paid" value={c.signedUp} /><Stat label="Finished" value={c.finished} /><Stat label="Responses" value={c.responses.toLocaleString("en-US")} /></dl>
+        {c.status === "pilot" && <><p>Your pilot churches can sign up now with your code. When you are ready to invite the rest of your churches, pay the setup fee of {money(c.setupCents, c.currency)} plus any tax. Your cycle then runs for 12 months from that day, and your pilot churches count in your movement report.</p>
+          <p className="text-muted-foreground">If the fee is not paid by {longDate(c.endsOn)}, the pilot ends and its combined totals are deleted. Each church keeps its own reports.</p>
+          <Button onClick={onPay} disabled={!!busy} data-testid="button-pay-setup">{busy === "pay" ? "Please wait..." : "Pay the setup fee"}</Button></>}
         {c.status === "open" && <><p className="text-muted-foreground">{c.finished < 3 ? `${3 - c.finished} more ${3 - c.finished === 1 ? "church needs" : "churches need"} to finish before there can be a movement report.` : "Enough churches have finished for a movement report. It will be made when the cycle ends."}</p><details><summary className="cursor-pointer font-medium">What the balance will be</summary><div className="mt-2"><BalanceTable fees={view.fees} currency={view.currency} /></div></details></>}
         {c.status === "short" && <><p>A movement report needs at least three finished churches. {c.canExtend ? "You can extend this cycle once by six months, or have your setup fee refunded." : "You can have your setup fee refunded."} Each church keeps its own reports.</p>
           <div className="flex flex-wrap gap-2">{c.canExtend && <Button onClick={onExtend} disabled={!!busy} data-testid="button-extend">Extend by six months</Button>}<Button variant="outline" onClick={onRefund} disabled={!!busy} data-testid="button-refund">Refund my setup fee</Button></div></>}

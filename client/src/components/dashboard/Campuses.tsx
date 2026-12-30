@@ -41,7 +41,7 @@ export function CampusFields({ list, onChange, debriefPrice }: { list: CampusDra
       <div className="flex flex-wrap items-center justify-between gap-2">
         <label className="flex items-start gap-2 text-sm cursor-pointer">
           <input type="checkbox" className="mt-0.5 h-4 w-4 accent-[hsl(var(--primary))]" checked={c.debrief} onChange={(e) => set(i, { debrief: e.target.checked })} data-testid={`checkbox-campus-debrief-${i}`} />
-          <span>Add a one-hour campus debrief ({debriefPrice})</span></label>
+          <span>Add a two-hour campus debrief ({debriefPrice})</span></label>
         {list.length > MIN_CAMPUSES && <Button type="button" size="sm" variant="ghost" onClick={() => onChange(list.filter((_, n) => n !== i))}>Remove</Button>}
       </div>
     </fieldset>)}
@@ -117,8 +117,8 @@ export function CampusReports({ token, waveId, campuses }: { token: string | nul
         <Button size="sm" variant="outline" disabled={!c.hasCommentsReportPdf} onClick={() => open(c.id, "wordcloud")}>Comments Wordcloud (PDF)</Button>
       </div> : c.reportStatus && <p className="text-sm text-muted-foreground">{CAMPUS_STATUS_TEXT[c.reportStatus]}</p>}
       {c.debriefPurchased && c.reportStatus === "reported" && <p className="text-sm">{c.debriefCompletedAt ? "Campus debrief completed." : c.debriefBookedAt ? `Campus debrief booked for ${new Date(c.debriefBookedAt + "T12:00:00").toLocaleDateString()}.`
-        : c.debriefBookingUrl ? <a className="underline underline-offset-4" href={c.debriefBookingUrl} target="_blank" rel="noopener noreferrer">Book your one-hour campus debrief</a>
-        : <>To book your one-hour campus debrief, write to <a className="underline underline-offset-4" href="mailto:admin@jesusjourney.life">admin@jesusjourney.life</a>.</>}</p>}
+        : c.debriefBookingUrl ? <a className="underline underline-offset-4" href={c.debriefBookingUrl} target="_blank" rel="noopener noreferrer">Book your two-hour campus debrief</a>
+        : <>To book your two-hour campus debrief, write to <a className="underline underline-offset-4" href="mailto:admin@jesusjourney.life">admin@jesusjourney.life</a>.</>}</p>}
     </li>)}</ul>
     {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
   </section>;

@@ -46,9 +46,16 @@ export const movementSignupSchema = z.object({
   password: z.string().min(8, "Password must be at least 8 characters.").max(200),
   expectedChurches: z.coerce.number().int().min(MOVEMENT_MIN_CHURCHES, "A movement needs at least three churches.").max(5000),
   startsOn: isoDate,
+  /** From an earlier pilot. Joins that movement's record instead of making a second one. */
+  pilotCode: z.string().trim().max(40).optional(),
 });
 
-export type CycleStatus = "pending_payment" | "open" | "short" | "refund_requested" | "refunded" | "ended" | "released";
+/** Gary creates a pilot movement in Admin. The leader chooses a password from the welcome email. */
+export const pilotMovementSchema = movementSignupSchema.omit({ password: true, startsOn: true, pilotCode: true });
+export const movementLeaderSchema = movementSignupSchema.pick({ leaderName: true, leaderEmail: true });
+
+/** "pilot": churches may join and be counted before the setup fee is paid. */
+export type CycleStatus = "pending_payment" | "pilot" | "open" | "short" | "refund_requested" | "refunded" | "ended" | "released";
 export interface MovementChurchView { churchId: string; name: string; status: "awaiting_confirmation" | "joined" | "paid" | "collecting" | "finished"; responses: number | null; removable: boolean }
 export type MovementPdfKind = "report" | "review" | "themes" | "facilitator";
 export interface CycleView {
