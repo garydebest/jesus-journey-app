@@ -235,7 +235,7 @@ await test("a referral is recorded once, acknowledged in writing and owed when t
   await pay(g); await pay(g); const row = await fee(g.id); assert.deepEqual([row.amount_cents, row.currency, row.held_reason, row.admin_id], [20000, "cad", null, uma]); assert.equal((await view(g.id)).state, "owed");
   const owed = (await ok("GET", "/api/admin/payouts", undefined, admin)).owed.filter((o: any) => o.payee === "Uma Abroad" && o.currency === "cad"); assert.equal(owed.reduce((n: number, o: any) => n + o.referralCents, 0), 20000);
   await q("INSERT INTO survey_waves (id, church_id, label, status, payment_status, join_code, min_sample_size, paid_at) VALUES ($1,$2,'Again','not_started','paid',$1,900,$3)", [`again-${g.id}`, g.id, new Date().toISOString()]); await settleReferral(g.id);
-  assert.equal((await q("SELECT 1 FROM payout_items WHERE wave_id LIKE 'referral:%'")).length, 1, "a repeat survey earns nothing"); await q("DELETE FROM survey_waves WHERE id = $1", [`again-${g.id}`]);
+  assert.deepEqual((await q("SELECT amount_cents FROM payout_items WHERE wave_id = ANY($1)", [[`referral:${g.id}`, `again-${g.id}`]])).map((x: any) => x.amount_cents), [20000], "a repeat survey earns nothing"); await q("DELETE FROM survey_waves WHERE id = $1", [`again-${g.id}`]);
   await pay(g, new Date(), "refunded"); assert.equal(await fee(g.id), undefined, "a full refund takes the fee back"); await pay(g);
   assert.equal((await put(g.id, null)).status, 200); assert.equal(await fee(g.id), undefined); assert.equal(await view(g.id), undefined);
   const late = await prospect(100); await put(late.id, uma); await pay(late, new Date(Date.now() + 95 * 86_400_000)); assert.match((await fee(late.id)).held_reason, /more than 90 days/);
