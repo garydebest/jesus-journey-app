@@ -96,7 +96,7 @@ await test("cycle dates and balances follow the approved rules", async () => {
   assert.deepEqual((await call("GET", "/api/pricing")).json.movementFees, MOVEMENT_FEES.canada);
 });
 const { localToday } = await import("../server/storage");
-const { addDays } = await import("../shared/movements");
+const { addDays, churchOptions } = await import("../shared/movements");
 const today = localToday(), q = (t: string, v: unknown[] = []) => pool.query(t, v).then((r) => r.rows);
 const leaderEmail = (n: string) => `leader-${n}-${stamp}@example.test`;
 const makeMovement = (n: string, extra = {}) => call("POST", "/api/movement/signup", { name: `Riverside ${n} ${stamp}`, country: "CA", leaderName: "Lee Leader", leaderEmail: leaderEmail(n), password: "qa-password-1", expectedChurches: 12, startsOn: today, ...extra });
@@ -187,6 +187,11 @@ await test("an existing church is connected only after its account holder confir
   assert.equal((await me(leader)).churches.find((c: any) => c.churchId === old.id).status, "awaiting_confirmation");
   assert.equal((await call("POST", "/api/movement-confirm", { token })).status, 200); assert.equal((await call("POST", "/api/movement-confirm", { token })).status, 400);
   assert.equal((await add(old.id)).status, 409);
+});
+await test("the Movements page can list every church the owner may add", async () => {
+  const options = churchOptions((await call("GET", "/api/admin/churches", undefined, admin)).json.churches);
+  assert.ok(options.length > 1, "several churches are needed to test sorting"); assert.ok(options.every((o) => o.id && o.name));
+  assert.deepEqual(options.map((o) => o.name), options.map((o) => o.name).sort((a, b) => a.localeCompare(b)));
 });
 await test("participants are told, and only for surveys activated after joining", async () => {
   const late = await church("Late"), lateWave = await buy(late), lateCode = await activate(late, lateWave);
