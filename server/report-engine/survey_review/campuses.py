@@ -33,7 +33,7 @@ def flowables(profs, B):
     head = [P(E(h), HEAD_S) for h in ["Campus", "People", "Growing"] + goals]
     data = [head] + [[P(E(p["name"]), CELL_S), P(str(p["n"]), CELL_S), P(f"{p['growing']}%", CELL_S)]
                      + [P("n/a" if p["goals"][g] is None else f"{p['goals'][g]}%", CELL_S) for g in goals] for p in profs]
-    widths = [W * .20, W * .10, W * .12] + [W * .58 / len(goals)] * len(goals)
+    widths = [W * .16, W * .10, W * .11] + [W * .63 / len(goals)] * len(goals)
     return [KeepTogether([P("Our campuses", H2),
             P(E("Use this table to ask what the campuses share and what is distinctive about each one. It is not a ranking, and small differences may be chance."), BODY),
             Spacer(1, 6), R.table(data, widths), Spacer(1, 6),
