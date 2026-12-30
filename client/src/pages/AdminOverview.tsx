@@ -13,6 +13,9 @@ import { ChurchTeamCard } from "@/components/admin/ChurchTeamCard";
 import { DeleteChurchButton } from "@/components/admin/DeleteChurchButton";
 import type { WaveAggregateSummary } from "@shared/aggregate";
 import type { DebriefingReport } from "@shared/debriefing/types";
+import { WeeklyCard } from "@/components/admin/WeeklyCard";
+import { ReferralBox } from "@/components/admin/ReferralBox";
+import type { ReferralView } from "@shared/payouts";
 import { ManualSurveyDialog } from "@/components/admin/ManualSurveyDialog";
 import { CampusesCard, type AdminCampus } from "@/components/admin/CampusesCard";
 import { AdminJourneyPanel, journeyBadge, type AdminJourneyWave } from "@/components/journey/AdminJourneyPanel";
@@ -128,6 +131,9 @@ function StatusTag({ tone, testId, children }: { tone: "info" | "warn" | "muted"
   return <span data-testid={testId} className={`inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ${toneClass}`}>{children}</span>;
 }
 
+/** The church named in an emailed link, kept while the reader signs in. */
+let linkedChurchId: string | null = null;
+
 export function AdminOverview() {
   const [, setLocation] = useLocation();
   const { token, logout } = useAdminAuth();
@@ -198,6 +204,20 @@ export function AdminOverview() {
       if (j?.role === "owner") adminApiRequest(token, "GET", "/api/admin/facilitators").then(r => r.json()).then(f => setFacilitators(f.facilitators ?? [])).catch(() => {});
     }).catch(() => {});
   }, [token]);
+
+  const [referrals, setReferrals] = useState<{ people: { id: string; name: string }[]; referrals: ReferralView[] } | null>(null);
+  const loadReferrals = useCallback(() => adminApiRequest(token, "GET", "/api/admin/referrals").then(r => r.json()).then(setReferrals), [token]);
+  useEffect(() => { if (token && isOwner) loadReferrals().catch(() => setError("Referrals could not be loaded.")); }, [token, isOwner, loadReferrals]);
+
+  // The weekly list links to a church: show it whatever its category, then scroll to its card.
+  const [openChurchId, setOpenChurchId] = useState(() => (linkedChurchId = new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("church") ?? linkedChurchId));
+  useEffect(() => {
+    if (!openChurchId || loading || !myRole) return;
+    if (isOwner && accountFilter !== "all") { setAccountFilter("all"); return; }
+    const card = document.getElementById(`church-${openChurchId}`);
+    card?.scrollIntoView({ block: "start" }); card?.focus({ preventScroll: true });
+    linkedChurchId = null; setOpenChurchId(null);
+  }, [openChurchId, loading, myRole, isOwner, accountFilter]);
 
   async function handleAssignFacilitator(churchId: string, adminId: string) {
     if (!token) return;
@@ -385,7 +405,7 @@ export function AdminOverview() {
 
   return (
     <div className="min-h-screen bg-background">
-      <header className="border-b border-border">
+      <header className="border-b border-border print:hidden">
         <div className="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <JJLogo className="h-8 w-12" />
@@ -410,7 +430,9 @@ export function AdminOverview() {
           </div>
         </div>
       </header>
-      <main className="max-w-5xl mx-auto px-4 py-8 space-y-6">
+      <main className="max-w-5xl mx-auto px-4 py-8 space-y-6 print:p-0">
+        {token && myRole && <WeeklyCard token={token} onOpenChurch={setOpenChurchId} />}
+        <div className="space-y-6 print:hidden">
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h1 className="text-xl font-semibold">{isOwner ? "Church accounts" : "My churches"}</h1>
@@ -439,10 +461,10 @@ export function AdminOverview() {
           <p className="text-sm text-muted-foreground">{myRole === "admin" ? "No churches are assigned to you yet. Gary assigns each church to its facilitator." : accountFilter === "mine" ? "No churches are assigned to you yet. Choose your name in a church's Facilitator dropdown." : "No accounts in this category."}</p>
         ) : (
           visibleGroups.map(({ church, waves, legacySnapshots, scheduledDeletion }) => (
-            <Card key={church.id} data-testid={`card-admin-church-${church.id}`}>
+            <Card key={church.id} id={`church-${church.id}`} tabIndex={-1} className="scroll-mt-4 focus:outline-none focus:ring-2 focus:ring-ring" data-testid={`card-admin-church-${church.id}`}>
               <CardContent className="pt-6 space-y-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
+                <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-3">
+                  <div className="min-w-0">
                     <div className="text-sm font-semibold">{church.name}</div>
                     <div className="text-xs text-muted-foreground mt-0.5 break-all">
                       {church.primaryContactName} · {church.primaryContactEmail}
@@ -461,7 +483,7 @@ export function AdminOverview() {
                       </div>
                     )}
                   </div>
-                  <div className="flex flex-col items-start sm:items-end gap-2">
+                  <div className="flex flex-col items-start sm:items-end gap-2 shrink-0">
                   {isOwner && <Badge variant="secondary">{church.isDemo ? `${waves.length} demo survey` : `${waves.filter(e => e.wave.paymentStatus === "paid").length} purchased${waves.some(e => e.wave.paymentStatus !== "paid") ? ` · ${waves.filter(e => e.wave.paymentStatus !== "paid").length} unpaid` : ""}`}</Badge>}
                   {isOwner && !church.isDemo && (
                     <label className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -479,6 +501,10 @@ export function AdminOverview() {
                         {church.assignedAdminId && !facilitators.some(f => f.id === church.assignedAdminId) && <option value={church.assignedAdminId}>Removed administrator</option>}
                       </select>
                     </label>
+                  )}
+                  {isOwner && token && referrals && !church.isDemo && !church.primaryContactEmail.startsWith("legacy+") && (
+                    <ReferralBox token={token} churchId={church.id} churchName={church.name} people={referrals.people} onSaved={loadReferrals}
+                      referral={referrals.referrals.find(r => r.churchId === church.id) ?? null} />
                   )}
                   </div>
                 </div>
@@ -684,6 +710,7 @@ export function AdminOverview() {
             </Card>
           ))
         )}
+        </div>
       </main>
 
       {token && isOwner && <ManualSurveyDialog open={manualOpen} onOpenChange={setManualOpen} token={token}

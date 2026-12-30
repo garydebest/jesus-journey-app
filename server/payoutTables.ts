@@ -1,6 +1,6 @@
 // Movement facilitators, training and monthly payouts. Created in ensureBootstrapped (server/storage.ts).
 // Bank details are never stored here: Gary keeps each payee in Wise, and only Wise's reference number is saved.
-const TABLES = ["movement_facilitators", "movement_trainings", "payout_orientations", "payout_payees", "payout_batches", "payout_invoices", "payout_items", "payout_emails"];
+const TABLES = ["movement_facilitators", "movement_trainings", "payout_orientations", "payout_payees", "payout_batches", "payout_invoices", "payout_items", "payout_emails", "payout_referrals", "weekly_done"];
 export const payoutTablesSql = `
 CREATE TABLE IF NOT EXISTS movement_facilitators (
   admin_id TEXT NOT NULL, movement_id TEXT NOT NULL REFERENCES movements(id) ON DELETE CASCADE,
@@ -35,6 +35,12 @@ CREATE TABLE IF NOT EXISTS payout_items (
 );
 CREATE TABLE IF NOT EXISTS payout_emails (
   idempotency_key TEXT PRIMARY KEY, recipient TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', error TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS payout_referrals (
+  church_id TEXT PRIMARY KEY REFERENCES churches(id) ON DELETE CASCADE, admin_id TEXT NOT NULL, recorded_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS weekly_done (
+  item_key TEXT PRIMARY KEY, church_id TEXT REFERENCES churches(id) ON DELETE CASCADE, admin_id TEXT, done_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS payout_items_invoice_idx ON payout_items (invoice_id);
 ${TABLES.map((t) => `ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY;`).join("\n")}

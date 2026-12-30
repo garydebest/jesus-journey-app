@@ -41,6 +41,7 @@ import * as movements from "./movements";
 import { registerAdminMovementRoutes, registerMovementRoutes } from "./movementRoutes";
 import * as payouts from "./payouts";
 import { recordTrainingPayment } from "./movementTraining";
+import * as weekly from "./weeklyReport";
 import { registerAdminPayoutRoutes, registerPayoutRoutes } from "./payoutRoutes";
 import { MOVEMENT_CODE_MESSAGE, isMovementCode } from "@shared/movements";
 import * as adminAccounts from "./adminAccounts";
@@ -1314,6 +1315,20 @@ export async function registerRoutes(httpServer: Server, app: Express) {
   app.use("/api/admin", requireAdminAuth, limitFacilitators);
   registerAdminMovementRoutes(app);
   registerAdminPayoutRoutes(app);
+  // This week's list: everything for the owner, assigned churches only for a facilitator.
+  const weeklyViewer = (req: any) => { const a = (req as AdminRequest).admin; return isOwner(a) ? null : a!.id; };
+  app.get("/api/admin/weekly", async (req, res) => {
+    res.setHeader("Cache-Control", "private, no-store");
+    try { res.json(await weekly.weeklyReport(weeklyViewer(req))); } catch (err: any) { console.error("[weekly]", err?.message ?? err); res.status(500).json({ message: "This week's list could not be loaded." }); }
+  });
+  app.post("/api/admin/weekly/done", async (req, res) => {
+    const key = String(req.body?.key ?? ""), done = req.body?.done !== false;
+    try {
+      if (!(await weekly.markDone(weeklyViewer(req), (req as AdminRequest).admin?.id ?? null, key, done))) return res.status(404).json({ message: "That item is no longer on your list." });
+      await adminAccounts.logAdminActivity((req as AdminRequest).admin ?? null, done ? "Marked a weekly item done" : "Put a weekly item back", key).catch(() => {});
+      res.json({ ok: true });
+    } catch (err: any) { console.error("[weekly]", err?.message ?? err); res.status(500).json({ message: "Couldn't save that. Please try again." }); }
+  });
   const waveFor = (req: any, wave: any) => isOwner((req as AdminRequest).admin) ? adminWave(wave) : facilitatorWave(adminWave(wave));
 
   // Record who did what for every administrator action on a church survey
@@ -2151,7 +2166,9 @@ export async function registerRoutes(httpServer: Server, app: Express) {
       try { movementCycles = await movements.runMovementSweep(); } catch (err: any) { movementCycles = { error: String(err?.message ?? err) }; }
       let facilitatorPayouts: Awaited<ReturnType<typeof payouts.runPayoutSweep>> | { error: string };
       try { facilitatorPayouts = await payouts.runPayoutSweep(); } catch (err: any) { facilitatorPayouts = { error: String(err?.message ?? err) }; }
-      res.json({ ...result, journey, unusedAccounts, movementCycles, facilitatorPayouts });
+      let weeklyReports: Awaited<ReturnType<typeof weekly.sendWeeklyReports>> | { error: string };
+      try { weeklyReports = await weekly.sendWeeklyReports(); } catch (err: any) { weeklyReports = { error: String(err?.message ?? err) }; }
+      res.json({ ...result, journey, unusedAccounts, movementCycles, facilitatorPayouts, weeklyReports });
     } catch (err: any) {
       console.error("Reminder sweep error:", err?.message ?? err);
       res.status(500).json({ message: "Reminder sweep failed" });
