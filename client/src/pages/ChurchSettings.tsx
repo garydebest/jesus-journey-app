@@ -7,6 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { JJBrandLockup } from "@/lib/logo";
 import { useChurchAuth, churchApiRequest } from "@/lib/churchAuth";
+import { ChurchMovementNotice } from "@/components/dashboard/ChurchMovementNotice";
 import { friendlyError } from "@/lib/friendlyError";
 
 function ChangePasswordCard({ token, isDemo }: { token: string; isDemo: boolean }) {
@@ -318,6 +319,8 @@ export function ChurchSettings() {
             Update your church name and contact details. This is who we'll reach out to about your surveys and reports.
           </p>
         </div>
+
+        <ChurchMovementNotice token={token} isDemo={!!church?.isDemo} settings />
 
         <Card>
           <CardHeader>

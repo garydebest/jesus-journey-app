@@ -1,0 +1,87 @@
+import { useCallback, useEffect, useState } from "react";
+import { useLocation } from "wouter";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { adminApiRequest, useAdminAuth } from "@/lib/adminAuth";
+import { friendlyError } from "@/lib/friendlyError";
+import { CHURCH_STATUS, CYCLE_STATUS, cycleDates, money, openInTab } from "@/lib/movementText";
+import { longDate, type CycleView, type MovementView } from "@shared/movements";
+
+type AdminMovement = MovementView & { facilitatorId: string | null; reportSaved: Record<string, boolean> };
+interface Option { id: string; name: string }
+const selectClass = "h-9 max-w-full rounded-md border border-input bg-background px-2 text-base md:text-sm";
+
+/** Owner only. The server refuses everyone else. */
+export function AdminMovements() {
+  const { token } = useAdminAuth(), [, setLocation] = useLocation();
+  const [list, setList] = useState<AdminMovement[] | null>(null), [churches, setChurches] = useState<Option[]>([]), [facilitators, setFacilitators] = useState<Option[]>([]);
+  const [error, setError] = useState<string | null>(null), [notice, setNotice] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  const get = useCallback((url: string) => adminApiRequest(token, "GET", url).then((r) => r.json()), [token]);
+  const load = useCallback(async () => {
+    try {
+      const [m, c, f] = await Promise.all([get("/api/admin/movements"), get("/api/admin/churches"), get("/api/admin/facilitators")]);
+      setList(m.movements); setFacilitators(f.facilitators);
+      setChurches((c.churches as any[]).filter((x) => !x.isDemo && !String(x.primaryContactEmail).startsWith("legacy+")).map((x) => ({ id: x.id, name: x.name })).sort((a, b) => a.name.localeCompare(b.name)));
+    } catch (e) { setError(friendlyError(e)); }
+  }, [get]);
+  useEffect(() => { if (!token) setLocation("/admin/login"); else void load(); }, [token, load, setLocation]);
+  const run = async (method: string, url: string, body?: unknown, ask?: string) => {
+    if (ask && !window.confirm(ask)) return;
+    setBusy(true); setError(null); setNotice(null);
+    try { const r = await (await adminApiRequest(token, method, url, body)).json(); setNotice(r.detail ?? "Saved."); await load(); } catch (e) { setError(friendlyError(e)); } finally { setBusy(false); }
+  };
+  const taken = new Set(list?.flatMap((m) => m.churches.filter((c) => c.status !== "awaiting_confirmation").map((c) => c.churchId)) ?? []);
+  return <div className="min-h-screen bg-background">
+    <header className="border-b"><div className="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between gap-3"><h1 className="text-lg font-semibold">Movements</h1><Button variant="outline" size="sm" onClick={() => setLocation("/admin")}>Back to churches</Button></div></header>
+    <main className="max-w-5xl mx-auto px-4 py-8 space-y-6">
+      {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+      {notice && <Alert><AlertDescription role="status">{notice}</AlertDescription></Alert>}
+      {!list && !error && <p className="text-sm text-muted-foreground">Loading movements...</p>}
+      {list?.length === 0 && <p className="text-sm text-muted-foreground">No movements have signed up yet. They sign up at {window.location.origin}/#/movement/signup.</p>}
+      {list?.map((m) => <Card key={m.id} data-testid={`admin-movement-${m.id}`}>
+        <CardHeader><CardTitle className="text-lg break-words">{m.name}</CardTitle><CardDescription className="break-words">{m.leaderName} · {m.leaderEmail} · expects {m.expectedChurches} churches</CardDescription></CardHeader>
+        <CardContent className="space-y-6 text-sm">
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+            <span>Code: <strong className="font-mono">{m.code ?? "after setup payment"}</strong></span>
+            {m.code && <Button variant="outline" size="sm" disabled={busy} onClick={() => run("POST", `/api/admin/movements/${m.id}/code`, {}, "Replace this code? The old one will stop working.")}>Replace code</Button>}
+            <label className="flex flex-wrap items-center gap-2">Facilitator
+              <select className={selectClass} disabled={busy} value={m.facilitatorId ?? ""} onChange={(e) => run("PATCH", `/api/admin/movements/${m.id}/facilitator`, { adminId: e.target.value || null }, "Change the facilitator for this movement? The new facilitator will see the reports and comments of its churches that have no other facilitator.")}>
+                <option value="">Not assigned</option>{facilitators.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
+          </div>
+          {[...m.cycles].reverse().map((c) => <AdminCycle key={c.id} c={c} saved={m.reportSaved[c.id]} busy={busy} run={run} onPdf={(kind) => { setError(null); openInTab(async () => (await get(`/api/admin/movements/cycles/${c.id}/pdf-link?kind=${kind}`)).url).catch((e) => setError(friendlyError(e))); }} />)}
+          <section className="space-y-2"><h2 className="font-semibold">Churches</h2>
+            {m.churches.length ? <ul className="divide-y">{m.churches.map((c) => <li key={c.churchId} className="py-2 flex flex-wrap items-center justify-between gap-2"><span className="min-w-0 break-words">{c.name}: {CHURCH_STATUS[c.status].toLowerCase()}{c.responses !== null && `, ${c.responses} responses`}</span>
+              <span className="flex gap-2">{c.status === "awaiting_confirmation" && <Button variant="outline" size="sm" disabled={busy} onClick={() => run("POST", `/api/admin/movements/${m.id}/churches`, { churchId: c.churchId })}>Send the email again</Button>}
+                {c.removable && <Button variant="ghost" size="sm" disabled={busy} aria-label={`Remove ${c.name}`} onClick={() => run("DELETE", `/api/admin/movements/${m.id}/churches/${c.churchId}`, undefined, `Remove ${c.name} from ${m.name}?`)}>Remove</Button>}</span></li>)}</ul> : <p className="text-muted-foreground">No churches yet.</p>}
+            {m.cycles.some((c) => c.status === "open") && <AddChurch options={churches.filter((c) => !taken.has(c.id) && !m.churches.some((x) => x.churchId === c.id))} busy={busy} onAdd={(id) => run("POST", `/api/admin/movements/${m.id}/churches`, { churchId: id })} />}
+          </section>
+        </CardContent></Card>)}
+    </main></div>;
+}
+
+function AddChurch({ options, busy, onAdd }: { options: Option[]; busy: boolean; onAdd: (id: string) => void }) {
+  const [id, setId] = useState("");
+  return <div className="space-y-1 pt-2"><div className="flex flex-wrap gap-2"><select aria-label="Existing church to connect" className={selectClass} value={id} onChange={(e) => setId(e.target.value)}><option value="">Choose an existing church</option>{options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select>
+    <Button size="sm" disabled={!id || busy} onClick={() => { onAdd(id); setId(""); }}>Send confirmation email</Button></div><p className="text-xs text-muted-foreground">The church is connected only after its account holder confirms.</p></div>;
+}
+
+function AdminCycle({ c, saved, busy, run, onPdf }: { c: CycleView; saved: boolean; busy: boolean; run: (method: string, url: string, body?: unknown, ask?: string) => void; onPdf: (kind: string) => void }) {
+  const url = `/api/admin/movements/cycles/${c.id}`, [date, setDate] = useState(c.debriefBookedAt ?? "");
+  useEffect(() => setDate(c.debriefBookedAt ?? ""), [c.debriefBookedAt]);
+  const act = (label: string, path: string, ask?: string) => <Button variant="outline" size="sm" disabled={busy} onClick={() => run("POST", `${url}/${path}`, {}, ask)}>{label}</Button>;
+  return <section className="rounded-lg border p-4 space-y-3">
+    <div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold">Cycle {c.number}</h2><Badge variant="secondary">{CYCLE_STATUS[c.status]}</Badge><span className="text-muted-foreground">{cycleDates(c)}{c.extended ? " (extended)" : ""}</span></div>
+    <p>{c.signedUp} signed up, {c.finished} finished, {c.responses.toLocaleString("en-US")} responses. Setup {money(c.setupCents, c.currency)}.{c.balanceCents !== null && ` Balance ${c.balanceCents ? `${money(c.balanceCents, c.currency)}, ${c.balancePaid ? "paid" : "not paid"}` : "none"}.`}{c.refundedCents !== null && ` Refunded ${money(c.refundedCents, c.currency)}.`}</p>
+    <div className="flex flex-wrap gap-2">
+      {c.status === "pending_payment" && act("Record setup as paid outside Stripe", "setup-paid", "Record the setup fee as paid and send the movement its code?")}
+      {c.status === "ended" && <>{act("Check for payment now", "update")}{saved && act("Record balance as paid outside Stripe", "balance-paid", "Record the balance as paid? The leader will see the report, and any open Stripe invoice will be voided.")}</>}
+      {c.status === "refund_requested" && act("Record refund as made", "refunded", "Only do this after you have made the refund in Stripe.")}
+      {saved && [["report", "Movement report"], ["review", "Survey Review"], ["themes", "Comment themes"], ["facilitator", "Facilitator's Report"]].map(([k, label]) => <Button key={k} variant="outline" size="sm" onClick={() => onPdf(k)}>{label}</Button>)}
+    </div>
+    {c.status === "released" && <div className="flex flex-wrap items-center gap-2"><label className="flex items-center gap-2">Debrief date <input type="date" className={selectClass} value={date} onChange={(e) => setDate(e.target.value)} /></label>
+      <Button variant="outline" size="sm" disabled={busy || date === (c.debriefBookedAt ?? "")} onClick={() => run("PATCH", `${url}/debrief`, { bookedAt: date || null })}>Save date</Button>
+      <Button variant="outline" size="sm" disabled={busy} onClick={() => run("PATCH", `${url}/debrief`, { completed: !c.debriefCompletedAt })}>{c.debriefCompletedAt ? `Completed ${longDate(c.debriefCompletedAt.slice(0, 10))}. Undo` : "Mark debrief complete"}</Button></div>}
+  </section>;
+}

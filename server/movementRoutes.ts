@@ -8,6 +8,8 @@ import { requireChurchAuth, type AdminRequest, type AuthedRequest } from "./auth
 import { getFacilitator, logAdminActivity } from "./adminAccounts";
 import { accountKey, clientAddress, limits, rejectIfLimited } from "./rate-limit";
 import { fetchReportPdf } from "./reportStorage";
+import { REGION_CURRENCY, regionForCountry } from "./currency";
+import { MOVEMENT_FEES } from "./pricing";
 import { isStripeConfigured } from "./stripe";
 import * as movements from "./movements";
 import { MovementError, type Movement } from "./movements";
@@ -47,6 +49,13 @@ async function pdfLink(res: Response, cycle: movements.Cycle | undefined, kind: 
 }
 
 export function registerMovementRoutes(app: Express) {
+  // Movement prices follow the head office country, not where the visitor is.
+  app.get("/api/movement/fees", (req, res) => {
+    const country = String(req.query.country ?? "");
+    if (!/^[A-Z]{2}$/.test(country)) return res.status(400).json({ message: "Choose your head office country." });
+    const region = regionForCountry(country);
+    res.json({ fees: MOVEMENT_FEES[region], currency: REGION_CURRENCY[region] });
+  });
   app.post("/api/movement/signup", handle(async (req, res) => {
     const ip = clientAddress(req);
     if (rejectIfLimited(res, [[limits.signupPerAddress, ip]])) return;

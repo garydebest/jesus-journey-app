@@ -3,6 +3,7 @@ import { useRoute, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { MOVEMENT_CODE_MESSAGE, isMovementCode } from "@shared/movements";
 import { JJLogo } from "@/lib/logo";
 import { MaturityQuestion } from "./MaturityQuestion";
 import { ItemQuestion } from "./ItemQuestion";
@@ -164,10 +165,10 @@ function JoinSurveyContent({ code, isDemo }: { code: string; isDemo: boolean }) 
       <div className="min-h-screen flex items-center justify-center px-4 bg-background">
         <div className="max-w-md text-center space-y-4">
           <JJLogo className="h-12 w-20 mx-auto" />
-          <h1 className="text-lg font-semibold">Survey not found</h1>
+          <h1 className="text-lg font-semibold">{isMovementCode(code) ? "That's a movement code" : "Survey not found"}</h1>
           <p className="text-sm text-muted-foreground">
-            We couldn't find an active survey for the code "{code}". Please double-check the code with your church, or
-            it may have already closed.
+            {isMovementCode(code) ? MOVEMENT_CODE_MESSAGE : <>We couldn't find an active survey for the code "{code}". Please double-check the code with your church, or
+            it may have already closed.</>}
           </p>
           <Button variant="outline" onClick={() => setLocation("/")} data-testid="button-back-home">
             Back to home
