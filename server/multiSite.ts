@@ -10,6 +10,7 @@ import type { z } from "zod";
 import { db, uniqueWaveCode } from "./storage";
 import { PRICING_TIERS } from "./pricing";
 import { refundPartOfCheckout } from "./stripe";
+import { campusDebriefUrl } from "./journeyConfig";
 
 export class CampusError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -75,12 +76,14 @@ export async function listWaveCampuses(waveId: string): Promise<CampusView[]> {
 
 /** Church dashboard view: no storage paths. Codes appear only once the survey is paid. */
 export function publicCampus(c: CampusView, wave: { paymentStatus?: string | null }) {
+  // The booking link is sent only for a paid campus debrief that is ready to book.
+  const canBook = wave.paymentStatus === "paid" && c.debriefFeeCents > 0 && c.reportStatus === "reported" && !c.debriefBookedAt && !c.debriefCompletedAt;
   return {
     id: c.id, campusId: c.campusId, name: c.name, adults: c.adults, leaderName: c.leaderName, leaderEmail: c.leaderEmail,
     joinCode: wave.paymentStatus === "paid" ? c.joinCode : null, count: c.count,
     debriefPurchased: c.debriefFeeCents > 0, debriefBookedAt: c.debriefBookedAt, debriefCompletedAt: c.debriefCompletedAt,
     reportStatus: c.reportStatus, hasReportPdf: !!c.reportPdfPath, hasCommentsReportPdf: !!c.commentsReportPdfPath,
-    refunded: !!c.refundedCents,
+    refunded: !!c.refundedCents, debriefBookingUrl: canBook ? campusDebriefUrl() : null,
   };
 }
 

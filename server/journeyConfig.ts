@@ -22,8 +22,6 @@ export function bookingConfig() {
   return {
     orientationUrl: httpsUrl(process.env.ORIENTATION_CALENDLY_URL),
     debriefUrl: httpsUrl(process.env.DEBRIEF_CALENDLY_URL),
-    // Optional one-hour campus debrief for multi-site churches.
-    campusDebriefUrl: httpsUrl(process.env.CAMPUS_DEBRIEF_CALENDLY_URL),
     // Free Discovery call offered in the welcome email after registration.
     discoveryUrl: httpsUrl(process.env.DISCOVERY_CALENDLY_URL),
     // Intentionally unset in Phase 1: Growth Plan uses an interest form.
@@ -31,6 +29,11 @@ export function bookingConfig() {
     supportEmail: SUPPORT_EMAIL,
     fallbackMessage: BOOKING_FALLBACK_MESSAGE,
   };
+}
+
+/** A paid add-on, so it is kept out of the public booking settings; see publicCampus. */
+export function campusDebriefUrl(): string | null {
+  return httpsUrl(process.env.CAMPUS_DEBRIEF_CALENDLY_URL);
 }
 
 export function internalNotificationsEmail(): string {
