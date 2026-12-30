@@ -99,7 +99,7 @@ function Auth({ mode, notice, setMode, onToken }: { mode: Mode; notice: string |
                   {field("startsOn", "Cycle start date", { type: "date", min: todayIso() })}
                 </div>
                 <div>{field("pilotCode", "Movement code from a pilot (optional)", { required: false, maxLength: 40, placeholder: "MOVE-", autoCapitalize: "characters", autoComplete: "off" })}
-                  <p className="mt-1.5 text-xs text-muted-foreground">If some of your churches have already taken part, enter their code. Your pilot churches and results will be kept.</p></div>
+                  <p className="mt-1.5 text-xs text-muted-foreground">If some of your churches have already taken part, enter their code. Your movement keeps the same code and pilot churches.</p></div>
                 {f.startsOn && !f.pilotCode.trim() && <p className="text-xs text-muted-foreground leading-relaxed">Your first cycle runs for 12 months, to {longDate(cycleEnd(f.startsOn, 12))}. Later cycles run for 24 months. At least three churches must finish for a movement report.</p>}
                 <p className="text-xs text-muted-foreground leading-relaxed" data-testid="text-movement-size-note">Your price depends on the number of churches, not their size. Each church chooses its own size when it pays: its average attendance aged 16+, plus 50%. For example, 100 becomes 150.</p>
                 {shown && !f.pilotCode.trim() && <div className="rounded-lg border bg-muted/40 p-4 space-y-3" data-testid="movement-price">

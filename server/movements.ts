@@ -256,7 +256,7 @@ export async function continuePilot(input: z.infer<typeof movementSignupSchema>)
   if (!m) throw new MovementError(400, "We don't recognise that movement code. Check it, or leave it blank if your movement has not had a pilot.");
   if (m.leader_email === input.leaderEmail) void requestMovementReset(m.leader_email).catch((err) => console.error("[movement-reset]", err?.message ?? err));
   else void toGary(m, `leader-request:${input.leaderEmail}:${localToday()}`, "Someone asked to continue a movement pilot", `${input.leaderName} (${input.leaderEmail}) signed up with this movement's code. The leader on record is ${m.leader_name} (${m.leader_email}). If this person should lead the movement, open Movements in Admin and choose Change leader. The code, churches and results stay as they are.`);
-  return "Thank you. Your pilot's code, churches and results are kept. If this email address belongs to the movement's leader on our records, we have sent it a link to choose a password. Then sign in and pay the setup fee. If not, we will check your request and write to you. No payment has been taken.";
+  return "Thank you. Your movement keeps the same code and pilot churches. If this email address belongs to the movement's leader on our records, we have sent it a link to choose a password. Then sign in and pay the setup fee. If not, we will check your request and write to you. No payment has been taken.";
 }
 /** Owner only. The code, churches and results stay with the movement. */
 export async function changeLeader(m: Movement, input: z.infer<typeof movementLeaderSchema>) {
