@@ -177,6 +177,8 @@ export interface FathomMeeting {
 
 const DEBRIEF_TITLE = /debrief/i;
 const NOT_DEBRIEF_TITLE = /orientation|discovery/i;
+// One-hour campus calls in a multi-site survey; the follow-up email covers the main debrief only.
+const CAMPUS_DEBRIEF_TITLE = /campus\s+debrief/i;
 const lc = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
 
 function vancouverDate(iso: string): string {
@@ -198,10 +200,11 @@ export function meetingEmails(m: FathomMeeting): Set<string> {
  * Finds the church and closed survey this recording belongs to. A recording
  * matches when a church contact was invited AND either the debrief date
  * recorded on the survey is within a day of the call or the meeting title
- * says "debrief". Orientation and Discovery calls are never matched.
+ * says "debrief". Orientation, Discovery and campus debrief calls are never matched.
  */
 export async function matchDebrief(m: FathomMeeting): Promise<{ church: Church; wave: SurveyWave } | { looksLikeDebrief: boolean }> {
   const title = `${m.title ?? ""} ${m.meeting_title ?? ""}`;
+  if (CAMPUS_DEBRIEF_TITLE.test(title)) return { looksLikeDebrief: false };
   const titleSaysDebrief = DEBRIEF_TITLE.test(title);
   if (NOT_DEBRIEF_TITLE.test(title) && !titleSaysDebrief) return { looksLikeDebrief: false };
   const emails = meetingEmails(m);

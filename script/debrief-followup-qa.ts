@@ -90,6 +90,8 @@ await test("matching: church contact + debrief date matches; orientation calls a
   // Untitled call on another day doesn't.
   const other = await F.matchDebrief(meeting({ title: "Zoom meeting", meeting_title: "Zoom meeting", recording_start_time: "2026-10-01T18:00:00Z" }));
   assert.ok(!("church" in other) && other.looksLikeDebrief === false);
+  const campus = await F.matchDebrief(meeting({ title: "Jesus Journey Campus Debrief", meeting_title: "Jesus Journey Campus Debrief" }));
+  assert.deepEqual(campus, { looksLikeDebrief: false }, "a campus debrief on the main debrief's date is not matched");
   const orient = await F.matchDebrief(meeting({ title: "Survey Orientation", meeting_title: "Survey Orientation" }));
   assert.ok(!("church" in orient));
   const stranger = await F.matchDebrief(meeting({ calendar_invitees: [{ email: "nobody@else.test" }], transcript: [] }));
