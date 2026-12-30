@@ -30,7 +30,7 @@ export function AdminMovements() {
   const run = async (method: string, url: string, body?: unknown, ask?: string) => {
     if (ask && !window.confirm(ask)) return;
     setBusy(true); setError(null); setNotice(null);
-    try { const r = await (await adminApiRequest(token, method, url, body)).json(); setNotice(r.detail ?? "Saved."); await load(); } catch (e) { setError(friendlyError(e)); } finally { setBusy(false); }
+    try { const r = await (await adminApiRequest(token, method, url, body)).json(); await load(); setNotice(r.detail ?? "Saved."); } catch (e) { setError(friendlyError(e)); } finally { setBusy(false); }
   };
   const taken = new Set(list?.flatMap((m) => m.churches.filter((c) => c.status !== "awaiting_confirmation").map((c) => c.churchId)) ?? []);
   return <div className="min-h-screen bg-background">

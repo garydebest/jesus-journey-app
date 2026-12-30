@@ -38,8 +38,8 @@ TINT = HexColor("#eef4f3")
 S = {
     "eyebrow": ParagraphStyle("eyebrow", fontName="Sans-SemiBold", fontSize=8.5, leading=11, textColor=TEAL, spaceAfter=4),
     "title": ParagraphStyle("title", fontName="Serif-SemiBold", fontSize=22, leading=27, textColor=INK, spaceAfter=14),
-    "h2": ParagraphStyle("h2", fontName="Serif-SemiBold", fontSize=13.5, leading=18, textColor=TEAL, spaceBefore=12, spaceAfter=5),
-    "h3": ParagraphStyle("h3", fontName="Sans-SemiBold", fontSize=11, leading=15, textColor=INK, spaceBefore=10, spaceAfter=4),
+    "h2": ParagraphStyle("h2", fontName="Serif-SemiBold", fontSize=13.5, leading=18, textColor=TEAL, spaceBefore=12, spaceAfter=5, keepWithNext=1),
+    "h3": ParagraphStyle("h3", fontName="Sans-SemiBold", fontSize=11, leading=15, textColor=INK, spaceBefore=10, spaceAfter=4, keepWithNext=1),
     "body": ParagraphStyle("body", fontName="Sans", fontSize=10, leading=15, textColor=INK, spaceAfter=6, alignment=TA_LEFT),
     "quote": ParagraphStyle("quote", fontName="Sans", fontSize=10, leading=15, textColor=INK),
     "line": ParagraphStyle("line", fontName="Sans", fontSize=10, leading=22, textColor=INK),

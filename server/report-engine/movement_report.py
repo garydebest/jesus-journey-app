@@ -14,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 KEEP = re.compile(r"church community|church gatherings|church participation|church groups|in church and|church life|outside the church|"
                   r"church programs|time involved in th|activities of the church|for every church|such as church", re.I)
 SWAPS = [
+    ("As the church sees it in its Survey Review. These", "As the movement sees it in its Survey Review. These"),
     ("Profile of My Church", "Profile of Our Movement"),
     ("Engagement in Our Church", "Engagement in Our Churches"),
     ("part of this church for", "part of our church for"),
