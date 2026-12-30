@@ -98,3 +98,7 @@ export function countryOptions(): { code: string; name: string }[] {
   const first = ["CA", "US", "GB"];
   return [...first.map((c) => all.find((x) => x.code === c)!), ...all.filter((x) => !first.includes(x.code))];
 }
+
+/** Churches an owner can add to a movement, by name, from the grouped list at GET /api/admin/churches. */
+export const churchOptions = (groups: { church: { id: string; name: string; primaryContactEmail: string; isDemo?: boolean | null } }[]) => groups.map((g) => g.church)
+  .filter((c) => !c.isDemo && !c.primaryContactEmail.startsWith("legacy+")).map(({ id, name }) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));

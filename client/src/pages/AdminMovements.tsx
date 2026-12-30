@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { adminApiRequest, useAdminAuth } from "@/lib/adminAuth";
 import { friendlyError } from "@/lib/friendlyError";
 import { CHURCH_STATUS, CYCLE_STATUS, cycleDates, money, openInTab } from "@/lib/movementText";
-import { countryOptions, longDate, type CycleView, type MovementView } from "@shared/movements";
+import { churchOptions, countryOptions, longDate, type CycleView, type MovementView } from "@shared/movements";
 import type { TrainingView } from "@shared/payouts";
 
 type AdminMovement = MovementView & { facilitatorId: string | null; reportSaved: Record<string, boolean> };
@@ -24,7 +24,7 @@ export function AdminMovements() {
     try {
       const [m, c, f] = await Promise.all([get("/api/admin/movements"), get("/api/admin/churches"), get("/api/admin/facilitators")]);
       setList(m.movements); setFacilitators(f.facilitators);
-      setChurches((c.churches as any[]).filter((x) => !x.isDemo && !String(x.primaryContactEmail).startsWith("legacy+")).map((x) => ({ id: x.id, name: x.name })).sort((a, b) => a.name.localeCompare(b.name)));
+      setChurches(churchOptions(c.churches));
     } catch (e) { setError(friendlyError(e)); }
   }, [get]);
   useEffect(() => { if (!token) setLocation("/admin/login"); else void load(); }, [token, load, setLocation]);
